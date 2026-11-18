@@ -49,3 +49,15 @@ class EventResponse(BaseModel):
     event_type: str | None
     description: str
     confidence: float | None
+
+class ContradictionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    case_id: int
+    claim_a: str
+    claim_b: str
+    status: str | None
+    confidence: float | None
+    reason: str | None
+    created_at: datetime

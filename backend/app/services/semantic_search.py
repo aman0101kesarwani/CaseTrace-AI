@@ -9,6 +9,8 @@ def semantic_search(
     query: str,
     case_id: int,
     limit: int = 5,
+    document_id: int | None = None,
+    page_id: int | None = None,
 ) -> list[dict]:
     """
     Search document chunks belonging to a case using
@@ -32,6 +34,8 @@ def semantic_search(
             ON d.id = dc.document_id
         WHERE d.case_id = :case_id
           AND dc.embedding IS NOT NULL
+        AND (CAST(:document_id AS INTEGER) IS NULL OR dc.document_id = CAST(:document_id AS INTEGER))
+        AND (CAST(:page_id AS INTEGER) IS NULL OR dc.page_id = CAST(:page_id AS INTEGER))
         ORDER BY dc.embedding <=> CAST(:query_embedding AS vector)
         LIMIT :limit
         """
@@ -43,6 +47,8 @@ def semantic_search(
             "query_embedding": str(query_embedding),
             "case_id": case_id,
             "limit": limit,
+            "document_id": document_id,
+            "page_id": page_id,
         },
     )
 

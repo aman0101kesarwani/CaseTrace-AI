@@ -1,3 +1,4 @@
+from app.models import document_chunk
 import traceback
 from pathlib import Path
 from uuid import uuid4
@@ -10,6 +11,7 @@ from app.config import settings
 from app.database.connection import get_db
 from app.models import Case, Document, DocumentPage, DocumentChunk
 from app.schemas.document import DocumentPageResponse, DocumentResponse
+
 
 from app.services.document_processor import (
     extract_pdf_pages,
@@ -32,7 +34,7 @@ from app.services.graph_service import (
     sync_event_page_relationships,
     sync_case_relationships_to_neo4j,
 )
-
+from app.services.embedding_service import generate_embedding
 
 router = APIRouter(
     prefix="/cases/{case_id}/documents",
@@ -157,6 +159,7 @@ async def upload_document(
                             page_number=item["page_number"],
                             chunk_index=chunk_index,
                             text=chunk,
+                            embedding=generate_embedding(chunk),
                         )
                     )
 

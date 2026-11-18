@@ -8,6 +8,13 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { Button } from "@/atoms/button";
+import { Input } from "@/atoms/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/atoms/dialog";
 import {
   Card,
   CardContent,
@@ -22,6 +29,10 @@ import {
   ApiDocument,
   ApiEvent,
   ApiGraph,
+  ApiRagResponse,
+  ApiContradictionResponse,
+  ApiContradictionHistoryItem,
+  ApiCaseSummary
 } from "@/services/api";
 import { KnowledgeGraph } from "@/components/knowledge-graph/KnowledgeGraph";
 
@@ -30,12 +41,21 @@ export const CaseWorkspace = () => {
   const caseId = Number(id);
 
   const [caseData, setCaseData] = useState<ApiCase | null>(null);
+  const [caseSummary, setCaseSummary] = useState<ApiCaseSummary | null>(null);
   const [documents, setDocuments] = useState<ApiDocument[]>([]);
   const [events, setEvents] = useState<ApiEvent[]>([]);
+  const [editingEvent, setEditingEvent] =
+    useState<ApiEvent | null>(null);
+  const [eventCorrectionLoading, setEventCorrectionLoading] =
+    useState(false);
   const [claims, setClaims] = useState<ApiClaim[]>([]);
   const [selectedClaimId, setSelectedClaimId] = useState<number | null>(
     null
   );
+  const [reviewStatus, setReviewStatus] = useState("");
+  const [reviewNote, setReviewNote] = useState("");
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const [claimEvidence, setClaimEvidence] =
     useState<ApiClaimEvidenceResponse | null>(null);
   const [evidenceLoading, setEvidenceLoading] = useState(false);
@@ -45,25 +65,55 @@ export const CaseWorkspace = () => {
   const [error, setError] = useState<string | null>(null);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
 
+  const [ragQuestion, setRagQuestion] = useState("");
+  const [ragResponse, setRagResponse] =
+    useState<ApiRagResponse | null>(null);
+  const [ragLoading, setRagLoading] = useState(false);
+  const [ragError, setRagError] = useState<string | null>(null);
+
+  const [contradictionClaimA, setContradictionClaimA] =
+    useState("");
+  const [contradictionClaimB, setContradictionClaimB] =
+    useState("");
+  const [contradictionResponse, setContradictionResponse] =
+    useState<ApiContradictionResponse | null>(null);
+  const [contradictionLoading, setContradictionLoading] =
+    useState(false);
+  const [contradictionError, setContradictionError] =
+    useState<string | null>(null);
+  const [contradictionHistory, setContradictionHistory] =
+    useState<ApiContradictionHistoryItem[]>([]);
+
   const load = async () => {
     try {
       setLoading(true);
       setError(null);
 
-      const [c, docs, caseEvents, caseClaims, caseGraph] =
-        await Promise.all([
-          api.getCase(caseId),
-          api.documents(caseId),
-          api.events(caseId),
-          api.claims(caseId),
-          api.graph(caseId),
-        ]);
+      const [
+        c,
+        summary,
+        docs,
+        caseEvents,
+        caseClaims,
+        caseGraph,
+        caseContradictions,
+      ] = await Promise.all([
+        api.getCase(caseId),
+        api.getCaseSummary(caseId),
+        api.documents(caseId),
+        api.events(caseId),
+        api.claims(caseId),
+        api.graph(caseId),
+        api.getContradictionHistory(caseId),
+      ]);
 
       setCaseData(c);
+      setCaseSummary(summary);
       setDocuments(docs);
       setEvents(caseEvents);
       setClaims(caseClaims.claims);
       setGraph(caseGraph);
+      setContradictionHistory(caseContradictions);
     } catch (e) {
       setError(
         e instanceof Error
@@ -95,9 +145,16 @@ export const CaseWorkspace = () => {
       setEvidenceError(null);
       setEvidenceLoading(true);
 
-      const evidence = await api.claimEvidence(claimId);
+      const [evidence, review] = await Promise.all([
+        api.claimEvidence(claimId),
+        api.getClaimReview(claimId),
+      ]);
+      console.log("Human review loaded:", review);
 
       setClaimEvidence(evidence);
+
+      setReviewStatus(review?.review_status ?? "");
+      setReviewNote(review?.reviewer_note ?? "");
     } catch (e) {
       setEvidenceError(
         e instanceof Error
@@ -108,6 +165,99 @@ export const CaseWorkspace = () => {
       setEvidenceLoading(false);
     }
   };
+
+  const handleClaimReview = async (claimId: number) => {
+    if (!reviewStatus) {
+      setReviewError("Please select a review status.");
+      return;
+    }
+
+    setReviewLoading(true);
+    setReviewError(null);
+
+    try {
+      await api.createClaimReview(claimId, {
+        review_status: reviewStatus,
+        reviewer_note: reviewNote || undefined,
+      });
+
+      setReviewStatus("");
+      setReviewNote("");
+    } catch (error) {
+      setReviewError(
+        error instanceof Error
+          ? error.message
+          : "Failed to save human review."
+      );
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
+  const handleRagAsk = async () => {
+    const question = ragQuestion.trim();
+
+    if (!question) {
+      return;
+    }
+
+    try {
+      setRagLoading(true);
+      setRagError(null);
+      setRagResponse(null);
+
+      const response = await api.ragAsk(
+        caseId,
+        question,
+        5
+      );
+
+      setRagResponse(response);
+    } catch (e) {
+      setRagError(
+        e instanceof Error
+          ? e.message
+          : "Unable to generate an answer"
+      );
+    } finally {
+      setRagLoading(false);
+    }
+  };
+
+  const handleContradictionCheck = async () => {
+    const claimA = contradictionClaimA.trim();
+    const claimB = contradictionClaimB.trim();
+
+    if (!claimA || !claimB) {
+      return;
+    }
+
+    try {
+      setContradictionLoading(true);
+      setContradictionError(null);
+      setContradictionResponse(null);
+
+      const response = await api.detectContradiction(
+        caseId,
+        claimA,
+        claimB
+      );
+
+      setContradictionResponse(response);
+
+      const updatedHistory = await api.getContradictionHistory(caseId);
+      setContradictionHistory(updatedHistory);
+    } catch (e) {
+      setContradictionError(
+        e instanceof Error
+          ? e.message
+          : "Unable to detect contradiction"
+      );
+    } finally {
+      setContradictionLoading(false);
+    }
+  };
+
 
   const handleUpload = async (file?: File) => {
     if (!file) return;
@@ -124,6 +274,65 @@ export const CaseWorkspace = () => {
       );
     } finally {
       setUploading(false);
+    }
+  };
+  const handleEventCorrection = async () => {
+    if (!editingEvent) {
+      return;
+    }
+
+    try {
+      setEventCorrectionLoading(true);
+      setError(null);
+
+      const originalEvent = events.find(
+        (event) => event.id === editingEvent.id
+      );
+
+      if (!originalEvent) {
+        throw new Error("Original event not found");
+      }
+
+      const corrections: {
+        field_name: string;
+        corrected_value: string | null;
+      }[] = [];
+
+      if (editingEvent.event_date !== originalEvent.event_date) {
+        corrections.push({
+          field_name: "event_date",
+          corrected_value: editingEvent.event_date,
+        });
+      }
+
+      if (editingEvent.event_type !== originalEvent.event_type) {
+        corrections.push({
+          field_name: "event_type",
+          corrected_value: editingEvent.event_type,
+        });
+      }
+
+      if (editingEvent.description !== originalEvent.description) {
+        corrections.push({
+          field_name: "description",
+          corrected_value: editingEvent.description,
+        });
+      }
+
+      for (const correction of corrections) {
+        await api.correctEvent(editingEvent.id, correction);
+      }
+
+      setEditingEvent(null);
+      await load();
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Failed to correct event"
+      );
+    } finally {
+      setEventCorrectionLoading(false);
     }
   };
 
@@ -173,73 +382,425 @@ export const CaseWorkspace = () => {
         </div>
       )}
 
-      <div className="grid gap-4 md:grid-cols-5">
+      <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-6">
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">
-              Status
-            </CardTitle>
+            <CardTitle className="text-sm">Status</CardTitle>
           </CardHeader>
-
           <CardContent>
-            {caseData.status}
+            {caseSummary?.status ?? caseData.status}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">
-              Documents
-            </CardTitle>
+            <CardTitle className="text-sm">Documents</CardTitle>
           </CardHeader>
-
           <CardContent>
-            {documents.length}
+            {caseSummary?.statistics.documents ?? 0}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">
-              AI Entities
-            </CardTitle>
+            <CardTitle className="text-sm">Pages</CardTitle>
           </CardHeader>
-
           <CardContent>
-            {graph
-              ? graph.nodes.filter(
-                (node) =>
-                  Array.isArray(node.labels) &&
-                  node.labels.includes("Entity")
-              ).length
-              : 0}
+            {caseSummary?.statistics.pages ?? 0}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">
-              Timeline Events
-            </CardTitle>
+            <CardTitle className="text-sm">AI Entities</CardTitle>
           </CardHeader>
-
           <CardContent>
-            {events.length}
+            {caseSummary?.statistics.entities ?? 0}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">
-              Claims
-            </CardTitle>
+            <CardTitle className="text-sm">Timeline Events</CardTitle>
           </CardHeader>
-
           <CardContent>
-            {claims.length}
+            {caseSummary?.statistics.events ?? 0}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Claims</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {caseSummary?.statistics.claims ?? 0}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Contradictions</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {caseSummary?.statistics.contradictions ?? 0}
           </CardContent>
         </Card>
       </div>
+      {/* Case QA */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Case QA</CardTitle>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={ragQuestion}
+              onChange={(e) => setRagQuestion(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  handleRagAsk();
+                }
+              }}
+              placeholder="Ask a question about this case..."
+              className="flex-1 rounded-md border px-3 py-2 text-sm"
+              disabled={ragLoading}
+            />
+
+            <Button
+              onClick={handleRagAsk}
+              disabled={ragLoading || !ragQuestion.trim()}
+            >
+              {ragLoading ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Asking...
+                </>
+              ) : (
+                "Ask"
+              )}
+            </Button>
+          </div>
+
+          {ragError && (
+            <div className="rounded-md border border-red-300 bg-red-50 p-3 text-sm">
+              {ragError}
+            </div>
+          )}
+
+          {ragResponse && (
+            <div className="space-y-4">
+              <div className="rounded-md bg-muted p-4">
+                <p className="text-sm font-medium">Answer</p>
+                <p className="mt-2 text-sm whitespace-pre-wrap">
+                  {ragResponse.answer}
+                </p>
+              </div>
+              <div>
+                <p className="text-sm font-medium">
+                  Extracted Claims
+                </p>
+
+                {ragResponse.claims.length === 0 ? (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    No factual claims were extracted from the answer.
+                  </p>
+                ) : (
+                  <div className="mt-2 space-y-3">
+                    {ragResponse.verifications.map(
+                      (verification, index) => (
+                        <div
+                          key={`${verification.claim}-${index}`}
+                          className="rounded-md border p-3 text-sm"
+                        >
+                          <div>
+                            <span className="font-medium">
+                              Claim {index + 1}:
+                            </span>{" "}
+                            {verification.claim}
+                          </div>
+
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <span className="rounded-md border px-2 py-1 text-xs font-medium">
+                              {verification.status}
+                            </span>
+
+                            <span className="rounded-md border px-2 py-1 text-xs">
+                              Confidence:{" "}
+                              {(verification.confidence * 100).toFixed(1)}%
+                            </span>
+                          </div>
+
+                          <p className="mt-2 text-sm text-muted-foreground">
+                            {verification.reason}
+                          </p>
+                        </div>
+                      )
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <p className="text-sm font-medium">
+                  Retrieved Evidence
+                </p>
+
+                <div className="mt-2 space-y-3">
+                  {ragResponse.sources.map((source, index) => (
+                    <div
+                      key={`${source.document_id}-${source.page_id}-${source.chunk_index}-${index}`}
+                      className="rounded-md border p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="text-sm font-medium">
+                          Document {source.document_id} • Page{" "}
+                          {source.page_number} • Chunk{" "}
+                          {source.chunk_index}
+                        </div>
+
+                        <span className="text-xs text-muted-foreground">
+                          Rerank:{" "}
+                          {source.rerank_score.toFixed(4)}
+                        </span>
+                      </div>
+
+                      <p className="text-sm whitespace-pre-wrap">
+                        {source.text}
+                      </p>
+
+                      <Link
+                        to={`/cases/${caseId}/documents/${source.document_id}/pages/${source.page_number}?highlight=${encodeURIComponent(
+                          source.text
+                        )}`}
+                      >
+                        <Button
+                          variant="outline"
+                          size="sm"
+                        >
+                          <ExternalLink className="mr-2 h-4 w-4" />
+                          Open Source Page
+                        </Button>
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+      {/* Contradiction Detection */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Contradiction Detection</CardTitle>
+        </CardHeader>
+
+        <CardContent>
+          <div className="space-y-4">
+            <div>
+              <label className="text-sm font-medium">
+                Claim A
+              </label>
+              <textarea
+                value={contradictionClaimA}
+                onChange={(e) =>
+                  setContradictionClaimA(e.target.value)
+                }
+                placeholder="Enter the first claim..."
+                className="mt-2 min-h-24 w-full rounded-md border px-3 py-2 text-sm"
+                disabled={contradictionLoading}
+              />
+            </div>
+
+            <div>
+              <label className="text-sm font-medium">
+                Claim B
+              </label>
+              <textarea
+                value={contradictionClaimB}
+                onChange={(e) =>
+                  setContradictionClaimB(e.target.value)
+                }
+                placeholder="Enter the second claim..."
+                className="mt-2 min-h-24 w-full rounded-md border px-3 py-2 text-sm"
+                disabled={contradictionLoading}
+              />
+            </div>
+
+            <Button
+              onClick={handleContradictionCheck}
+              disabled={
+                contradictionLoading ||
+                !contradictionClaimA.trim() ||
+                !contradictionClaimB.trim()
+              }
+            >
+              {contradictionLoading ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Checking...
+                </>
+              ) : (
+                "Check Contradiction"
+              )}
+            </Button>
+
+            {contradictionError && (
+              <div className="rounded-md border border-red-300 bg-red-50 p-3 text-sm">
+                {contradictionError}
+              </div>
+            )}
+
+            {contradictionResponse && (
+              <div className="space-y-3 rounded-md border p-4">
+                <div className="flex flex-wrap gap-2">
+                  <span className="rounded-md border px-2 py-1 text-xs font-medium">
+                    {contradictionResponse.status}
+                  </span>
+
+                  <span className="rounded-md border px-2 py-1 text-xs">
+                    Confidence:{" "}
+                    {Math.round(
+                      contradictionResponse.confidence * 100
+                    )}
+                    %
+                  </span>
+                </div>
+
+                <div>
+                  <p className="text-sm font-medium">
+                    Reason
+                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {contradictionResponse.reason}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-sm font-medium">
+                    Evidence Sources
+                  </p>
+
+                  {contradictionResponse.sources.length === 0 ? (
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      No supporting evidence was retrieved.
+                    </p>
+                  ) : (
+                    <div className="mt-2 space-y-3">
+                      {contradictionResponse.sources.map(
+                        (source, index) => (
+                          <div
+                            key={`${source.document_id}-${source.page_id}-${source.chunk_index}-${index}`}
+                            className="rounded-md border p-3"
+                          >
+                            <p className="text-xs font-medium">
+                              Document {source.document_id} • Page{" "}
+                              {source.page_id} • Chunk{" "}
+                              {source.chunk_index}
+                            </p>
+
+                            <p className="mt-2 text-sm whitespace-pre-wrap">
+                              {source.text}
+                            </p>
+
+                            <p className="mt-2 text-xs text-muted-foreground">
+                              Similarity:{" "}
+                              {source.similarity.toFixed(4)}
+                            </p>
+
+                            <Link
+                              to={`/cases/${caseId}/documents/${source.document_id}/pages/${source.page_number}?highlight=${encodeURIComponent(
+                                source.text
+                              )}`}
+                              className="mt-2 inline-block text-sm underline"
+                            >
+                              Open Source Page
+                            </Link>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="border-t pt-4">
+              <p className="text-sm font-medium">
+                Contradiction History
+              </p>
+
+              {contradictionHistory.length === 0 ? (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  No contradiction checks have been recorded for this case.
+                </p>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  {contradictionHistory.map((contradiction) => (
+                    <div
+                      key={contradiction.id}
+                      className="rounded-md border p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap gap-2">
+                        <span className="rounded-md border px-2 py-1 text-xs font-medium">
+                          {contradiction.status}
+                        </span>
+
+                        {contradiction.confidence !== null && (
+                          <span className="rounded-md border px-2 py-1 text-xs">
+                            Confidence:{" "}
+                            {Math.round(
+                              contradiction.confidence * 100
+                            )}
+                            %
+                          </span>
+                        )}
+
+                        <span className="text-xs text-muted-foreground">
+                          {new Date(
+                            contradiction.created_at
+                          ).toLocaleString()}
+                        </span>
+                      </div>
+
+                      <div>
+                        <p className="text-xs font-medium">
+                          Claim A
+                        </p>
+                        <p className="mt-1 text-sm">
+                          {contradiction.claim_a}
+                        </p>
+                      </div>
+
+                      <div>
+                        <p className="text-xs font-medium">
+                          Claim B
+                        </p>
+                        <p className="mt-1 text-sm">
+                          {contradiction.claim_b}
+                        </p>
+                      </div>
+
+                      {contradiction.reason && (
+                        <div>
+                          <p className="text-xs font-medium">
+                            Reason
+                          </p>
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            {contradiction.reason}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Knowledge Graph */}
       <Card>
@@ -363,8 +924,7 @@ export const CaseWorkspace = () => {
 
                             {claimEvidence.evidence.length === 0 ? (
                               <p className="text-sm text-muted-foreground">
-                                No evidence has been mapped to this
-                                claim.
+                                No evidence has been mapped to this claim.
                               </p>
                             ) : (
                               <div className="space-y-3">
@@ -438,6 +998,85 @@ export const CaseWorkspace = () => {
                             )}
                           </div>
                         )}
+
+                      {/* Human Review */}
+                      <div className="mt-6 border-t pt-4 space-y-4">
+                        <div>
+                          <h3 className="text-sm font-semibold">
+                            Human Review
+                          </h3>
+
+                          <p className="text-xs text-muted-foreground">
+                            Review the AI verification result for this claim.
+                          </p>
+                        </div>
+
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium">
+                            Review Status
+                          </label>
+
+                          <select
+                            value={reviewStatus}
+                            onChange={(event) =>
+                              setReviewStatus(event.target.value)
+                            }
+                            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                          >
+                            <option value="">
+                              Select review status
+                            </option>
+
+                            <option value="APPROVED">
+                              Approved
+                            </option>
+
+                            <option value="REJECTED">
+                              Rejected
+                            </option>
+
+                            <option value="NEEDS_REVIEW">
+                              Needs Review
+                            </option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium">
+                            Reviewer Note
+                          </label>
+
+                          <textarea
+                            value={reviewNote}
+                            onChange={(event) =>
+                              setReviewNote(event.target.value)
+                            }
+                            placeholder="Add a note about your review..."
+                            className="min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm"
+                          />
+                        </div>
+
+                        {reviewError && (
+                          <div className="rounded-md border border-red-300 bg-red-50 p-3 text-sm">
+                            {reviewError}
+                          </div>
+                        )}
+
+                        <Button
+                          onClick={() =>
+                            handleClaimReview(claim.id)
+                          }
+                          disabled={reviewLoading}
+                        >
+                          {reviewLoading && (
+                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          )}
+
+                          {reviewLoading
+                            ? "Saving Review..."
+                            : "Save Human Review"}
+                        </Button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -503,6 +1142,13 @@ export const CaseWorkspace = () => {
                         %
                       </p>
                     )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setEditingEvent(event)}
+                    >
+                      Edit Event
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -510,6 +1156,87 @@ export const CaseWorkspace = () => {
           )}
         </CardContent>
       </Card>
+      <Dialog
+        open={editingEvent !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingEvent(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Edit Event
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-2">
+            <label className="text-sm font-medium">
+              Event Date
+            </label>
+
+            <Input
+              type="date"
+              value={editingEvent?.event_date ?? ""}
+              onChange={(e) => {
+                if (editingEvent) {
+                  setEditingEvent({
+                    ...editingEvent,
+                    event_date: e.target.value,
+                  });
+                }
+              }}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-sm font-medium">
+              Event Type
+            </label>
+
+            <Input
+              value={editingEvent?.event_type ?? ""}
+              onChange={(e) => {
+                if (editingEvent) {
+                  setEditingEvent({
+                    ...editingEvent,
+                    event_type: e.target.value,
+                  });
+                }
+              }}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-sm font-medium">
+              Description
+            </label>
+
+            <textarea
+              value={editingEvent?.description ?? ""}
+              onChange={(e) => {
+                if (editingEvent) {
+                  setEditingEvent({
+                    ...editingEvent,
+                    description: e.target.value,
+                  });
+                }
+              }}
+              className="min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm"
+            />
+          </div>
+
+          <Button
+            onClick={handleEventCorrection}
+            disabled={eventCorrectionLoading}
+          >
+            {eventCorrectionLoading
+              ? "Saving..."
+              : "Save Event"}
+          </Button>
+        </DialogContent>
+      </Dialog>
 
       {/* Case Documents */}
       <Card>

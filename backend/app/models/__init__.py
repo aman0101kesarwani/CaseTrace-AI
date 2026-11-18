@@ -9,3 +9,6 @@ from app.models.event import Event
 from app.models.entity import Entity
 from app.models.relationship import Relationship
 from app.models.evidence import Evidence
+from app.models.human_claim_review import HumanClaimReview
+from app.models.entity_correction import EntityCorrection
+from app.models.event_correction import EventCorrection

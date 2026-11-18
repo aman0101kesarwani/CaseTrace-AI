@@ -1931,7 +1931,24 @@ export const KnowledgeGraph = ({
                     )
                   )}
               </div>
+              {selectedType === "Entity" &&
+                (typeof selectedProperties.case_id === "number" ||
+                  typeof selectedProperties.case_id === "string") &&
+                (typeof selectedProperties.postgres_id === "number" ||
+                  typeof selectedProperties.postgres_id === "string") && (
+                  <Link
+                    to={`/cases/${encodeURIComponent(
+                      String(selectedProperties.case_id)
+                    )}/entities/${encodeURIComponent(
+                      String(selectedProperties.postgres_id)
+                    )}`}
+                    className="mt-4 inline-flex rounded-md border px-3 py-2 text-sm font-medium hover:bg-muted"
+                  >
+                    Open Entity Profile
+                  </Link>
+                )}
             </div>
+
 
             {selectedType === "Event" && (
               <div>

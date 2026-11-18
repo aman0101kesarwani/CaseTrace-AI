@@ -8,6 +8,7 @@ from app.models.document import Document, DocumentPage
 from app.models.document_chunk import DocumentChunk
 from app.models.evidence import Evidence
 from app.services.claim_verification import verify_claim
+from app.models.human_claim_review import HumanClaimReview
 
 
 router = APIRouter(
@@ -134,4 +135,33 @@ def list_claim_evidence(
             }
             for evidence, chunk, page, document in evidence_rows
         ],
+    }
+
+
+@router.get("/{claim_id}/review")
+def get_claim_review(
+    claim_id: int,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """
+    Return the latest human review for a claim.
+    """
+
+    review = (
+        db.query(HumanClaimReview)
+        .filter(HumanClaimReview.claim_id == claim_id)
+        .order_by(HumanClaimReview.reviewed_at.desc(), HumanClaimReview.id.desc())
+        .first()
+    )
+
+    if review is None:
+        return None
+
+    return {
+        "id": review.id,
+        "claim_id": review.claim_id,
+        "review_status": review.review_status,
+        "reviewer_note": review.reviewer_note,
+        "reviewed_at": review.reviewed_at,
     }

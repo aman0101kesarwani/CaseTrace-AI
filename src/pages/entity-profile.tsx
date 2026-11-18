@@ -103,6 +103,15 @@ export function EntityProfile() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [isEditing, setIsEditing] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editEntityType, setEditEntityType] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+
   useEffect(() => {
     if (!Number.isFinite(parsedCaseId) || !entityId) {
       setError("Invalid case or entity ID.");
@@ -147,13 +156,45 @@ export function EntityProfile() {
 
   const entity = useMemo(() => {
     return (
-      nodes.find(
-        (node) =>
-          String(node.id) === String(entityId) &&
-          getNodeType(node) === "Entity"
-      ) ?? null
+      nodes.find((node) => {
+        if (getNodeType(node) !== "Entity") {
+          return false;
+        }
+
+        const properties = getNodeProperties(node);
+
+        return (
+          String(properties.postgres_id) === String(entityId)
+        );
+      }) ?? null
     );
   }, [nodes, entityId]);
+
+  useEffect(() => {
+    if (!entity) {
+      return;
+    }
+
+    const properties = getNodeProperties(entity);
+
+    setEditName(
+      typeof properties.name === "string"
+        ? properties.name
+        : ""
+    );
+
+    setEditEntityType(
+      typeof properties.entity_type === "string"
+        ? properties.entity_type
+        : ""
+    );
+
+    setEditDescription(
+      typeof properties.description === "string"
+        ? properties.description
+        : ""
+    );
+  }, [entity]);
 
   const relatedNodes = useMemo(() => {
     if (!entity) {
@@ -182,6 +223,69 @@ export function EntityProfile() {
         getNodeType(node) !== "Entity"
     );
   }, [entity, nodes, relationships]);
+
+  const handleSaveEntity = async () => {
+    if (!entity) {
+      return;
+    }
+
+    if (!editName.trim()) {
+      setSaveError("Entity name cannot be empty.");
+      return;
+    }
+
+    if (!editEntityType.trim()) {
+      setSaveError("Entity type cannot be empty.");
+      return;
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    setSaveSuccess(null);
+
+    try {
+      const corrections = [
+        {
+          field_name: "name",
+          corrected_value: editName.trim(),
+        },
+        {
+          field_name: "entity_type",
+          corrected_value: editEntityType.trim(),
+        },
+        {
+          field_name: "description",
+          corrected_value: editDescription.trim() || null,
+        },
+      ];
+
+      const properties = getNodeProperties(entity);
+      const postgresEntityId = Number(properties.postgres_id);
+
+      if (!Number.isInteger(postgresEntityId)) {
+        throw new Error("Invalid PostgreSQL entity ID.");
+      }
+
+      for (const correction of corrections) {
+        await api.correctEntity(postgresEntityId, correction);
+      }
+
+      const graph = await api.graph(parsedCaseId);
+      setNodes(graph.nodes);
+      setRelationships(graph.relationships);
+
+      setSaveSuccess("Entity updated successfully.");
+      setIsEditing(false);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Failed to update entity."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -310,7 +414,87 @@ export function EntityProfile() {
       </div>
 
       <div className="mt-5 rounded-xl border bg-background p-5">
-        <h2 className="font-semibold">Entity Information</h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-semibold">Entity Information</h2>
+
+          <button
+            type="button"
+            onClick={() => setIsEditing((value) => !value)}
+            className="rounded-md border px-3 py-2 text-sm font-medium hover:bg-muted"
+          >
+            {isEditing ? "Cancel" : "Edit Entity"}
+          </button>
+        </div>
+
+        {isEditing && (
+          <div className="mt-4 space-y-4 rounded-lg border p-4">
+            <div className="space-y-2">
+              <label className="text-sm font-medium">
+                Name
+              </label>
+
+              <input
+                value={editName}
+                onChange={(event) =>
+                  setEditName(event.target.value)
+                }
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium">
+                Entity Type
+              </label>
+
+              <input
+                value={editEntityType}
+                onChange={(event) =>
+                  setEditEntityType(event.target.value)
+                }
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium">
+                Description
+              </label>
+
+              <textarea
+                value={editDescription}
+                onChange={(event) =>
+                  setEditDescription(event.target.value)
+                }
+                className="min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="space-y-3">
+              {saveError && (
+                <p className="text-sm text-destructive">
+                  {saveError}
+                </p>
+              )}
+
+              {saveSuccess && (
+                <p className="text-sm text-green-600">
+                  {saveSuccess}
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSaveEntity}
+                disabled={saving}
+                className="rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {saving ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </div>
+        )}
+
 
         <div className="mt-4 space-y-3">
           <div>
@@ -425,13 +609,12 @@ export function EntityProfile() {
                         String(documentId)
                       )}/pages/${encodeURIComponent(
                         String(pageNumber)
-                      )}${
-                        typeof eventDate === "number" ||
+                      )}${typeof eventDate === "number" ||
                         typeof eventDate === "string"
-                          ? `?highlight=${encodeURIComponent(
-                              String(eventDate)
-                            )}`
-                          : ""
+                        ? `?highlight=${encodeURIComponent(
+                          String(eventDate)
+                        )}`
+                        : ""
                       }`;
                   }
                 }
@@ -475,15 +658,15 @@ export function EntityProfile() {
                     {getNodeName(node)}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {relationshipType && `${relationshipType} · `}
+                    {relationshipType && `${relationshipType} ï¿½ `}
                     {nodeType}
                     {nodeType === "Event" &&
                       Boolean(nodeProperties.event_date) &&
-                      ` · ${String(nodeProperties.event_date)}`}
+                      ` ï¿½ ${String(nodeProperties.event_date)}`}
                     {nodeType === "Event" &&
                       Boolean(nodeProperties.page_number) &&
-                      ` · Page ${String(nodeProperties.page_number)}`}
-                    {" · Open"}
+                      ` ï¿½ Page ${String(nodeProperties.page_number)}`}
+                    {" ï¿½ Open"}
                   </p>
                 </button>
               );
@@ -511,7 +694,7 @@ export function EntityProfile() {
           )}
         </div>
       </div>
-    </div>
+    </div >
   );
 }
 

@@ -50,6 +50,67 @@ export type ApiCase = {
   updated_at: string;
 };
 
+export type ApiCaseSummary = {
+  case_id: number;
+  title: string;
+  description: string | null;
+  case_type: string | null;
+  jurisdiction: string | null;
+  case_number: string | null;
+  status: string;
+  statistics: {
+    documents: number;
+    pages: number;
+    entities: number;
+    events: number;
+    claims: number;
+    contradictions: number;
+  };
+};
+
+export type ApiHumanClaimReview = {
+  id: number;
+  claim_id: number;
+  review_status: string;
+  reviewer_note: string | null;
+  reviewed_at: string;
+};
+
+export type HumanClaimReviewCreate = {
+  review_status: string;
+  reviewer_note?: string;
+};
+
+export type ApiEntityCorrection = {
+  id: number;
+  entity_id: number;
+  corrected_by: number | null;
+  field_name: string;
+  original_value: string | null;
+  corrected_value: string | null;
+  corrected_at: string;
+};
+
+export type EntityCorrectionCreate = {
+  field_name: string;
+  corrected_value?: string | null;
+};
+
+export type ApiEventCorrection = {
+  id: number;
+  event_id: number;
+  corrected_by: number | null;
+  field_name: string;
+  original_value: string | null;
+  corrected_value: string | null;
+  corrected_at: string;
+};
+
+export type EventCorrectionCreate = {
+  field_name: string;
+  corrected_value?: string | null;
+};
+
 export type CaseCreate = {
   title: string;
   description?: string;
@@ -144,6 +205,74 @@ export type ApiClaimEvidenceResponse = {
 };
 
 /* =========================================================
+   RAG Types
+   ========================================================= */
+
+export type ApiRagSource = {
+  document_id: number;
+  page_id: number;
+  page_number: number;
+  chunk_index: number;
+  semantic_score: number;
+  keyword_score: number;
+  graph_score: number;
+  hybrid_score: number;
+  rerank_score: number;
+  text: string;
+};
+
+export type ApiRagVerification = {
+  claim: string;
+  status: "SUPPORTED" | "CONTRADICTED" | "INSUFFICIENT";
+  confidence: number;
+  reason: string;
+  sources: ApiRagSource[];
+};
+
+export type ApiRagResponse = {
+  answer: string;
+  sources: ApiRagSource[];
+  claims: string[];
+  verifications: ApiRagVerification[];
+};
+
+/* =========================================================
+   Contradiction Types
+   ========================================================= */
+
+export type ApiContradictionSource = {
+  document_id: number;
+  page_id: number;
+  page_number: number;
+  chunk_index: number;
+  similarity: number;
+  text: string;
+};
+
+export type ApiContradictionResponse = {
+  claim_a: string;
+  claim_b: string;
+  status:
+  | "CONTRADICTION_FOUND"
+  | "NO_CONTRADICTION"
+  | "INSUFFICIENT";
+  confidence: number;
+  reason: string;
+  sources: ApiContradictionSource[];
+};
+
+export type ApiContradictionHistoryItem = {
+  id: number;
+  case_id: number;
+  claim_a: string;
+  claim_b: string;
+  status: string | null;
+  confidence: number | null;
+  reason: string | null;
+  created_at: string;
+};
+
+/* =========================================================
    Knowledge Graph Types
    ========================================================= */
 
@@ -193,6 +322,50 @@ export const api = {
   getCase: (id: number) =>
     request<ApiCase>(`/cases/${id}`),
 
+  getCaseSummary: (id: number) =>
+    request<ApiCaseSummary>(`/cases/${id}/summary`),
+
+  createClaimReview: (
+    claimId: number,
+    data: HumanClaimReviewCreate
+  ) =>
+    request<ApiHumanClaimReview>(
+      `/claims/${claimId}/review`,
+      {
+        method: "POST",
+        body: JSON.stringify(data),
+      }
+    ),
+
+  getClaimReview: (claimId: number) =>
+    request<ApiHumanClaimReview>(
+      `/claims/${claimId}/review`
+    ),
+
+  correctEntity: (
+    entityId: number,
+    data: EntityCorrectionCreate
+  ) =>
+    request<ApiEntityCorrection>(
+      `/entities/${entityId}/correction`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }
+    ),
+
+  correctEvent: (
+    eventId: number,
+    data: EventCorrectionCreate
+  ) =>
+    request<ApiEventCorrection>(
+      `/events/${eventId}/correction`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }
+    ),
+
   createCase: (data: CaseCreate) =>
     request<ApiCase>("/cases", {
       method: "POST",
@@ -224,6 +397,29 @@ export const api = {
   claimEvidence: (claimId: number) =>
     request<ApiClaimEvidenceResponse>(
       `/claims/${claimId}/evidence`
+    ),
+
+  ragAsk: (
+    caseId: number,
+    question: string,
+    limit = 5
+  ) =>
+    request<ApiRagResponse>(
+      `/rag/ask?case_id=${caseId}&q=${encodeURIComponent(question)}&limit=${limit}`
+    ),
+
+  detectContradiction: (
+    caseId: number,
+    claimA: string,
+    claimB: string
+  ) =>
+    request<ApiContradictionResponse>(
+      `/contradictions/detect?case_id=${caseId}&claim_a=${encodeURIComponent(claimA)}&claim_b=${encodeURIComponent(claimB)}`
+    ),
+
+  getContradictionHistory: (caseId: number) =>
+    request<ApiContradictionHistoryItem[]>(
+      `/contradictions/history?case_id=${caseId}`
     ),
 
   graph: (caseId: number) =>
@@ -276,4 +472,3 @@ export const api = {
     return response.json() as Promise<ApiDocument>;
   },
 };
-

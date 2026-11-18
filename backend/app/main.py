@@ -7,7 +7,17 @@ from app.config import settings
 from app.database.connection import Base, engine
 from app import models  # noqa: F401
 
-from app.routers import health, cases, documents, dashboard, users, auth
+from app.routers import (
+    health,
+    cases,
+    documents,
+    dashboard,
+    users,
+    auth,
+    human_claim_reviews,
+    entity_corrections,
+    event_corrections,
+)
 from app.routers.search import router as search_router
 from app.routers import rag, claims, contradictions, dates, events, graph
 
@@ -67,6 +77,12 @@ app.include_router(search_router)
 app.include_router(rag.router)
 
 app.include_router(claims.router)
+
+app.include_router(human_claim_reviews.router)
+
+app.include_router(entity_corrections.router)
+
+app.include_router(event_corrections.router)
 
 app.include_router(contradictions.router)
 

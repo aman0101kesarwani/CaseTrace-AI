@@ -1,8 +1,103 @@
+import json
+
 from openai import OpenAI
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.services.semantic_search import semantic_search
+from app.services.hybrid_search import hybrid_search
+from app.services.claim_verification import verify_claim_against_sources
+
+
+def extract_answer_claims(
+    client: OpenAI,
+    answer: str,
+) -> list[str]:
+    """
+    Extract factual claims from a generated RAG answer.
+
+    Returns a list of concise claims that can be individually
+    verified against the retrieved case evidence.
+    """
+
+    if not answer or not answer.strip():
+        return []
+
+    system_prompt = """
+You are a legal claim extraction assistant.
+
+Extract the factual claims made in the supplied answer.
+
+Rules:
+1. Extract only factual claims.
+2. Do not add facts that are not present in the answer.
+3. Do not rewrite the meaning of a claim.
+4. Split separate factual statements into separate claims.
+5. Ignore citations such as [Document ID: 2, Page: 1].
+6. Ignore opinions, instructions, questions, and disclaimers.
+7. Return ONLY valid JSON.
+8. The JSON must contain exactly one key named "claims".
+9. "claims" must be an array of strings.
+
+Example:
+
+{
+  "claims": [
+    "The property was acquired by Rahul Sharma.",
+    "A dispute arose regarding possession."
+  ]
+}
+"""
+
+    user_prompt = f"""
+Generated answer:
+
+{answer}
+
+Extract the factual claims from this answer.
+Return ONLY the requested JSON object.
+"""
+
+    response = client.chat.completions.create(
+        model=settings.nvidia_model,
+        messages=[
+            {
+                "role": "system",
+                "content": system_prompt,
+            },
+            {
+                "role": "user",
+                "content": user_prompt,
+            },
+        ],
+        max_tokens=500,
+        temperature=0.0,
+        extra_body={
+            "reasoning": {
+                "enabled": False,
+            }
+        },
+    )
+
+    raw_content = response.choices[0].message.content
+
+    if not raw_content:
+        return []
+
+    try:
+        result = json.loads(raw_content.strip())
+    except json.JSONDecodeError:
+        return []
+
+    claims = result.get("claims", [])
+
+    if not isinstance(claims, list):
+        return []
+
+    return [
+        claim.strip()
+        for claim in claims
+        if isinstance(claim, str) and claim.strip()
+    ]
 
 
 def generate_rag_answer(
@@ -17,7 +112,7 @@ def generate_rag_answer(
     Flow:
         Question
             ↓
-        Semantic Search
+        Hybrid Retrieval
             ↓
         Relevant document chunks
             ↓
@@ -26,9 +121,8 @@ def generate_rag_answer(
         Answer + source information
     """
 
-    # 1. Retrieve relevant chunks using the existing
-    #    semantic-search implementation.
-    retrieved_chunks = semantic_search(
+    # 1. Retrieve relevant chunks using hybrid retrieval.
+    retrieved_chunks = hybrid_search(
         db=db,
         query=question,
         case_id=case_id,
@@ -52,7 +146,11 @@ Evidence {index}
 Document ID: {chunk["document_id"]}
 Page: {chunk["page_number"]}
 Chunk: {chunk["chunk_index"]}
-Similarity: {chunk["similarity"]:.4f}
+Semantic Score: {chunk["semantic_score"]:.4f}
+Keyword Score: {chunk["keyword_score"]:.4f}
+Graph Score: {chunk["graph_score"]:.4f}
+Hybrid Score: {chunk["hybrid_score"]:.4f}
+Rerank Score: {chunk["rerank_score"]:.4f}
 
 Text:
 {chunk["text"]}
@@ -110,20 +208,24 @@ Answer the question using only the retrieved evidence.
     response = client.chat.completions.create(
         model=settings.nvidia_model,
         messages=[
-            {
-                "role": "system",
-                "content": system_prompt,
-            },
-            {
-                "role": "user",
-                "content": user_prompt,
-            },
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
         ],
         max_tokens=1000,
         temperature=0.2,
+        extra_body={
+            "reasoning": {
+                "enabled": False,
+            }
+        },
     )
 
     answer = response.choices[0].message.content
+
+    answer_claims = extract_answer_claims(
+        client=client,
+        answer=answer or "",
+    )
 
     # 7. Return answer together with provenance.
     sources = [
@@ -132,13 +234,37 @@ Answer the question using only the retrieved evidence.
             "page_id": chunk["page_id"],
             "page_number": chunk["page_number"],
             "chunk_index": chunk["chunk_index"],
-            "similarity": chunk["similarity"],
+            "semantic_score": chunk["semantic_score"],
+            "keyword_score": chunk["keyword_score"],
+            "graph_score": chunk["graph_score"],
+            "hybrid_score": chunk["hybrid_score"],
+            "rerank_score": chunk["rerank_score"],
             "text": chunk["text"],
         }
         for chunk in retrieved_chunks
     ]
 
+    claim_verifications = []
+
+    for claim in answer_claims:
+        verification = verify_claim_against_sources(
+            db=db,
+            claim_text=claim,
+            case_id=case_id,
+            retrieved_chunks=retrieved_chunks,
+            relevance_score_key="rerank_score",
+        )
+
+        claim_verifications.append(
+            {
+                "claim": claim,
+                **verification,
+            }
+        )
+
     return {
         "answer": answer,
         "sources": sources,
+        "claims": answer_claims,
+        "verifications": claim_verifications,
     }

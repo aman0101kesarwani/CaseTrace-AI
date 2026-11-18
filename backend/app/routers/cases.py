@@ -5,6 +5,8 @@ from app.database.connection import get_db
 from app.models import Case
 from app.schemas.case import CaseCreate, CaseResponse, CaseUpdate
 from app.auth_dependencies import get_current_user
+from app.schemas.case_summary import CaseSummaryResponse
+from app.services.case_summary import generate_case_summary
 
 router = APIRouter(
     prefix="/cases",
@@ -23,6 +25,27 @@ def create_case(payload: CaseCreate, db: Session = Depends(get_db)):
 @router.get("", response_model=list[CaseResponse])
 def list_cases(db: Session = Depends(get_db)):
     return list(db.scalars(select(Case).order_by(Case.created_at.desc())).all())
+
+@router.get(
+    "/{case_id}/summary",
+    response_model=CaseSummaryResponse,
+)
+def get_case_summary(
+    case_id: int,
+    db: Session = Depends(get_db),
+):
+    summary = generate_case_summary(
+        db=db,
+        case_id=case_id,
+    )
+
+    if summary is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Case not found",
+        )
+
+    return summary
 
 @router.get("/{case_id}", response_model=CaseResponse)
 def get_case(case_id: int, db: Session = Depends(get_db)):

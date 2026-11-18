@@ -12,6 +12,7 @@ def persist_claim_verification(
     confidence: float,
     reason: str,
     sources: list[dict],
+    relevance_score_key: str = "similarity",
 ) -> Claim:
     """
     Persist a claim verification result and its evidence mappings.
@@ -49,7 +50,10 @@ def persist_claim_verification(
             db=db,
             claim_id=claim.id,
             document_chunk_id=source["id"],
-            relevance_score=source["similarity"],
+            relevance_score=source.get(
+                relevance_score_key,
+                source.get("similarity"),
+            ),
             evidence_type="RELEVANT",
         )
 
