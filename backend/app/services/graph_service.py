@@ -304,50 +304,22 @@ def sync_claims_to_neo4j(
     db: Session,
     case_id: int,
 ) -> int:
-    """
-    Synchronize PostgreSQL claims for a case into Neo4j.
-
-    PostgreSQL remains the source of truth for claims.
-    Neo4j stores Claim nodes used for graph traversal,
-    visualization, and evidence provenance.
-    """
+    """Revision-aware compatibility synchronization."""
+    from app.services.claim_graph_sync import (
+        synchronize_locked_claim,
+    )
 
     claims = (
         db.query(Claim)
         .filter(Claim.case_id == case_id)
         .order_by(Claim.id)
+        .populate_existing()
+        .with_for_update()
         .all()
     )
 
-    if not claims:
-        return 0
-
-    driver = get_neo4j_driver()
-
-    with driver.session() as session:
-        for claim in claims:
-            session.run(
-                """
-                MERGE (c:Claim {postgres_id: $claim_id})
-                SET c.case_id = $case_id,
-                    c.claim_text = $claim_text,
-                    c.status = $status,
-                    c.confidence = $confidence,
-                    c.reason = $reason,
-                    c.created_at = $created_at
-                """,
-                claim_id=claim.id,
-                case_id=claim.case_id,
-                claim_text=claim.claim_text,
-                status=claim.status,
-                confidence=claim.confidence,
-                reason=claim.reason,
-                created_at=(
-                    claim.created_at.isoformat()
-                    if claim.created_at
-                    else None
-                ),
-            )
+    for claim in claims:
+        synchronize_locked_claim(db, claim)
 
     return len(claims)
 
@@ -357,66 +329,24 @@ def sync_claim_evidence_relationships(
     db: Session,
     case_id: int,
 ) -> int:
-    """
-    Create SUPPORTED_BY relationships between claims and
-    document pages represented by their evidence mappings.
+    """Reconcile only current-revision claim evidence."""
+    from app.services.claim_graph_sync import (
+        synchronize_locked_claim,
+    )
 
-    PostgreSQL remains the source of truth for evidence.
-    Neo4j stores the graph representation used for evidence
-    provenance and relationship traversal.
-    """
-
-    evidence_rows = (
-        db.query(Evidence, DocumentChunk)
-        .join(
-            DocumentChunk,
-            Evidence.document_chunk_id == DocumentChunk.id,
-        )
-        .join(
-            Claim,
-            Evidence.claim_id == Claim.id,
-        )
+    claims = (
+        db.query(Claim)
         .filter(Claim.case_id == case_id)
-        .order_by(Evidence.id)
+        .order_by(Claim.id)
+        .populate_existing()
+        .with_for_update()
         .all()
     )
 
-    if not evidence_rows:
-        return 0
-
-    driver = get_neo4j_driver()
-    relationship_count = 0
-
-    with driver.session() as session:
-        for evidence, document_chunk in evidence_rows:
-            result = session.run(
-                """
-                MATCH (c:Claim {postgres_id: $claim_id})
-                MATCH (p:DocumentPage {postgres_id: $page_id})
-                MERGE (c)-[r:SUPPORTED_BY {
-                    postgres_id: $evidence_id
-                }]->(p)
-                SET r.case_id = $case_id,
-                    r.document_chunk_id = $document_chunk_id,
-                    r.relevance_score = $relevance_score,
-                    r.evidence_type = $evidence_type
-                RETURN count(r) AS matched
-                """,
-                claim_id=evidence.claim_id,
-                page_id=document_chunk.page_id,
-                evidence_id=evidence.id,
-                case_id=case_id,
-                document_chunk_id=evidence.document_chunk_id,
-                relevance_score=evidence.relevance_score,
-                evidence_type=evidence.evidence_type,
-            )
-
-            record = result.single()
-
-            if record and record["matched"] > 0:
-                relationship_count += 1
-
-    return relationship_count
+    return sum(
+        synchronize_locked_claim(db, claim)
+        for claim in claims
+    )
 
 
 

@@ -19,3 +19,6 @@ from app.models.document_graph_sync import DocumentGraphSync
 
 from app.models.relationship_correction import RelationshipCorrection
 from app.models.relationship_graph_sync import RelationshipGraphSync
+
+from app.models.claim_correction import ClaimCorrection
+from app.models.claim_graph_sync import ClaimGraphSync

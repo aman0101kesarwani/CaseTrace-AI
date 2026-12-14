@@ -218,16 +218,22 @@ const getNodeSubtitle = (
   }
 
   if (type === "Claim") {
-    const status = properties.status;
+    const revision =
+      typeof properties.revision === "number"
+        ? properties.revision
+        : 1;
 
-    if (
-      typeof status === "string" &&
-      status.trim().length > 0
-    ) {
-      return status;
-    }
+    const status =
+      typeof properties.status === "string"
+        ? properties.status
+        : "Awaiting verification";
 
-    return "Case claim";
+    const pending =
+      properties.graph_sync_pending === true
+        ? " | Graph sync pending"
+        : "";
+
+    return `Revision ${revision} | ${status}${pending}`;
   }
 
   if (type === "Event") {

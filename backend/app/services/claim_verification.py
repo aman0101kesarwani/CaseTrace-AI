@@ -1,15 +1,168 @@
 import json
+import math
+from functools import wraps
 
-from openai import OpenAI
+from fastapi import HTTPException
+
+from openai import (
+    OpenAI,
+    APIConnectionError,
+    APITimeoutError,
+    APIStatusError,
+)
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.services.semantic_search import semantic_search
 from app.services.claim_persistence import persist_claim_verification
-from app.services.graph_service import (
-    sync_claims_to_neo4j,
-    sync_claim_evidence_relationships,
+from app.services.claim_revision import (
+    ClaimRevisionSnapshot,
+    capture_claim_revision,
 )
+
+
+
+
+def acquire_verification_lock(
+    db: Session,
+    case_id: int,
+    claim_text: str,
+) -> None:
+    """Serialize verification of the same case and claim text."""
+
+    lock_key = json.dumps(
+        ["caseflow.claim.verification.v1", case_id, claim_text],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+    acquired = db.execute(
+        text(
+            "SELECT pg_try_advisory_xact_lock("
+            "hashtextextended(:lock_key, 0))"
+        ),
+        {"lock_key": lock_key},
+    ).scalar_one()
+
+    if not acquired:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Verification is already running for this claim. "
+                "Please retry after it finishes."
+            ),
+        )
+
+
+def verification_transaction(function):
+    """Release verification locks on failed operations."""
+
+    @wraps(function)
+    def wrapped(
+        db: Session,
+        claim_text: str,
+        case_id: int,
+        *args,
+        **kwargs,
+    ):
+        try:
+            acquire_verification_lock(
+                db,
+                case_id,
+                claim_text,
+            )
+
+            return function(
+                db,
+                claim_text,
+                case_id,
+                *args,
+                **kwargs,
+            )
+
+        except Exception:
+            db.rollback()
+            raise
+
+    return wrapped
+
+
+def request_verification_completion(client, **kwargs):
+    """Translate upstream model failures into safe API errors."""
+
+    try:
+        return client.chat.completions.create(**kwargs)
+
+    except APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="The verification model timed out. Please retry.",
+        ) from None
+
+    except (APIConnectionError, APIStatusError):
+        raise HTTPException(
+            status_code=502,
+            detail="The verification model is unavailable. Please retry.",
+        ) from None
+
+
+def parse_verification_response(raw_content: str | None) -> dict:
+    """Validate the model response without changing stored claims."""
+
+    error = HTTPException(
+        status_code=502,
+        detail="The verification model returned an unusable result. Please retry.",
+    )
+
+    if not isinstance(raw_content, str) or not raw_content.strip():
+        raise error
+
+    try:
+        result = json.loads(raw_content.strip())
+    except (json.JSONDecodeError, ValueError):
+        raise error from None
+
+    if not isinstance(result, dict):
+        raise error
+
+    status = result.get("status")
+    confidence = result.get("confidence")
+    reason = result.get("reason")
+
+    if not isinstance(status, str) or status not in {
+        "SUPPORTED",
+        "CONTRADICTED",
+        "INSUFFICIENT",
+    }:
+        raise error
+
+    if (
+        isinstance(confidence, bool)
+        or not isinstance(confidence, (int, float))
+    ):
+        raise error
+
+    try:
+        confidence = float(confidence)
+    except (TypeError, ValueError, OverflowError):
+        raise error from None
+
+    if not math.isfinite(confidence) or not 0 <= confidence <= 1:
+        raise error
+
+    if (
+        not isinstance(reason, str)
+        or not reason.strip()
+        or "\x00" in reason
+    ):
+        raise error
+
+    return {
+        "status": status,
+        "confidence": confidence,
+        "reason": reason.strip(),
+    }
 
 
 def build_sources(retrieved_chunks: list[dict]) -> list[dict]:
@@ -31,6 +184,7 @@ def build_sources(retrieved_chunks: list[dict]) -> list[dict]:
         for chunk in retrieved_chunks
     ]
 
+@verification_transaction
 def verify_claim_against_sources(
     db: Session,
     claim_text: str,
@@ -46,12 +200,31 @@ def verify_claim_against_sources(
     independent retrieval.
     """
 
+    snapshot = capture_claim_revision(
+        db, case_id, claim_text
+    )
+
     # 1. No evidence available.
     if not retrieved_chunks:
+        reason = "No relevant evidence was found in the case documents."
+
+        persisted = persist_claim_verification(
+            db=db,
+            case_id=case_id,
+            claim_text=claim_text,
+            status="INSUFFICIENT",
+            confidence=0.0,
+            reason=reason,
+            sources=[],
+            snapshot=snapshot,
+        )
+
         return {
+            "claim_id": persisted.id,
+            "revision": persisted.revision,
             "status": "INSUFFICIENT",
             "confidence": 0.0,
-            "reason": "No relevant evidence was found in the case documents.",
+            "reason": reason,
             "sources": [],
         }
 
@@ -82,6 +255,8 @@ Text:
     client = OpenAI(
         api_key=settings.nvidia_api_key,
         base_url=settings.nvidia_base_url,
+        timeout=90.0,
+        max_retries=0,
     )
 
     # 4. Strict verification prompt.
@@ -164,7 +339,8 @@ Return ONLY the requested JSON object.
 """
 
     # 5. Call the LLM.
-    response = client.chat.completions.create(
+    response = request_verification_completion(
+        client,
         model=settings.nvidia_model,
         messages=[
             {
@@ -186,98 +362,21 @@ Return ONLY the requested JSON object.
     )
 
     # 6. Safely read the model response.
-    message = response.choices[0].message
-    raw_content = message.content
-
-    sources = build_sources(retrieved_chunks)
-
-    # 7. Handle empty model responses.
-    if not raw_content:
-        return {
-            "status": "INSUFFICIENT",
-            "confidence": 0.0,
-            "reason": "The verification model did not return a usable result.",
-            "sources": sources,
-        }
-
-    # 8. Parse JSON.
-    try:
-        verification = json.loads(raw_content.strip())
-    except json.JSONDecodeError:
-        retry_response = client.chat.completions.create(
-            model=settings.nvidia_model,
-            messages=[
-                {
-                    "role": "system",
-                    "content": system_prompt,
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        f"{user_prompt}\n\n"
-                        "Your previous response was not valid JSON. "
-                        "Return ONLY the JSON object requested above. "
-                        "Do not include any explanation or markdown."
-                    ),
-                },
-            ],
-            max_tokens=500,
-            temperature=0.0,
-            extra_body={
-                "reasoning": {
-                    "enabled": False,
-                }
-            },
+    if not response.choices:
+        raise HTTPException(
+            status_code=502,
+            detail="The verification model returned no result. Please retry.",
         )
 
-        retry_content = retry_response.choices[0].message.content
+    raw_content = response.choices[0].message.content
+    verification = parse_verification_response(raw_content)
 
-        if not retry_content:
-            return {
-                "status": "INSUFFICIENT",
-                "confidence": 0.0,
-                "reason": "The verification model did not return a usable result.",
-                "sources": sources,
-            }
+    sources = build_sources(retrieved_chunks)
+    status = verification["status"]
+    confidence = verification["confidence"]
+    reason = verification["reason"]
 
-        try:
-            verification = json.loads(retry_content.strip())
-        except json.JSONDecodeError:
-            return {
-                "status": "INSUFFICIENT",
-                "confidence": 0.0,
-                "reason": "The verification model returned an invalid result after retrying.",
-                "sources": sources,
-            }
-
-    # 9. Validate status.
-    status = verification.get("status", "INSUFFICIENT")
-
-    if status not in {
-        "SUPPORTED",
-        "CONTRADICTED",
-        "INSUFFICIENT",
-    }:
-        status = "INSUFFICIENT"
-
-    # 10. Validate confidence.
-    confidence = verification.get("confidence", 0.0)
-
-    try:
-        confidence = float(confidence)
-    except (TypeError, ValueError):
-        confidence = 0.0
-
-    confidence = max(0.0, min(1.0, confidence))
-
-    # 11. Get reason.
-    reason = verification.get(
-        "reason",
-        "The available evidence was insufficient to verify the claim.",
-    )
-
-    # 12. Persist claim and evidence mappings.
-    persist_claim_verification(
+    persisted = persist_claim_verification(
         db=db,
         case_id=case_id,
         claim_text=claim_text,
@@ -286,13 +385,12 @@ Return ONLY the requested JSON object.
         reason=reason,
         sources=sources,
         relevance_score_key=relevance_score_key,
+        snapshot=snapshot,
     )
 
-    # 13. Synchronize claims and evidence relationships to Neo4j.
-    sync_claims_to_neo4j(db, case_id)
-    sync_claim_evidence_relationships(db, case_id)
-
     return {
+        "claim_id": persisted.id,
+        "revision": persisted.revision,
         "status": status,
         "confidence": confidence,
         "reason": reason,
@@ -300,11 +398,14 @@ Return ONLY the requested JSON object.
     }
 
 
+@verification_transaction
 def verify_claim(
     db: Session,
     claim_text: str,
     case_id: int,
     limit: int = 5,
+    *,
+    snapshot: ClaimRevisionSnapshot | None = None,
 ) -> dict:
     """
     Verify a claim against semantically retrieved case evidence.
@@ -314,6 +415,17 @@ def verify_claim(
         CONTRADICTED
         INSUFFICIENT
     """
+
+    if snapshot is None:
+        snapshot = capture_claim_revision(
+            db, case_id, claim_text
+        )
+
+    if (
+        snapshot.case_id != case_id
+        or snapshot.claim_text != claim_text
+    ):
+        raise ValueError("Verification snapshot mismatch.")
 
     # 1. Retrieve relevant evidence.
     retrieved_chunks = semantic_search(
@@ -325,10 +437,25 @@ def verify_claim(
 
     # 2. No evidence available.
     if not retrieved_chunks:
+        reason = "No relevant evidence was found in the case documents."
+
+        persisted = persist_claim_verification(
+            db=db,
+            case_id=case_id,
+            claim_text=claim_text,
+            status="INSUFFICIENT",
+            confidence=0.0,
+            reason=reason,
+            sources=[],
+            snapshot=snapshot,
+        )
+
         return {
+            "claim_id": persisted.id,
+            "revision": persisted.revision,
             "status": "INSUFFICIENT",
             "confidence": 0.0,
-            "reason": "No relevant evidence was found in the case documents.",
+            "reason": reason,
             "sources": [],
         }
 
@@ -354,6 +481,8 @@ Text:
     client = OpenAI(
         api_key=settings.nvidia_api_key,
         base_url=settings.nvidia_base_url,
+        timeout=90.0,
+        max_retries=0,
     )
 
     # 5. Strict verification prompt.
@@ -416,7 +545,8 @@ Return ONLY the requested JSON object.
 """
 
     # 6. Call the LLM.
-    response = client.chat.completions.create(
+    response = request_verification_completion(
+        client,
         model=settings.nvidia_model,
         messages=[
             {
@@ -433,61 +563,21 @@ Return ONLY the requested JSON object.
     )
 
     # 7. Safely read the model response.
-    message = response.choices[0].message
-    raw_content = message.content
+    if not response.choices:
+        raise HTTPException(
+            status_code=502,
+            detail="The verification model returned no result. Please retry.",
+        )
+
+    raw_content = response.choices[0].message.content
+    verification = parse_verification_response(raw_content)
 
     sources = build_sources(retrieved_chunks)
+    status = verification["status"]
+    confidence = verification["confidence"]
+    reason = verification["reason"]
 
-    # Handle empty model responses without crashing.
-    if not raw_content:
-        return {
-            "status": "INSUFFICIENT",
-            "confidence": 0.0,
-            "reason": "The verification model did not return a usable result.",
-            "sources": sources,
-        }
-
-    raw_result = raw_content.strip()
-
-    # 8. Parse JSON.
-    try:
-        verification = json.loads(raw_result)
-    except json.JSONDecodeError:
-        return {
-            "status": "INSUFFICIENT",
-            "confidence": 0.0,
-            "reason": "The verification model returned an invalid result.",
-            "sources": sources,
-        }
-
-    # 9. Validate the status.
-    status = verification.get("status", "INSUFFICIENT")
-
-    if status not in {
-        "SUPPORTED",
-        "CONTRADICTED",
-        "INSUFFICIENT",
-    }:
-        status = "INSUFFICIENT"
-
-    # 10. Validate confidence.
-    confidence = verification.get("confidence", 0.0)
-
-    try:
-        confidence = float(confidence)
-    except (TypeError, ValueError):
-        confidence = 0.0
-
-    confidence = max(0.0, min(1.0, confidence))
-
-    # 11. Get reason.
-    reason = verification.get(
-        "reason",
-        "The available evidence was insufficient to verify the claim.",
-    )
-
-    # 12. Persist claim and evidence mappings.
-    persist_claim_verification(
+    persisted = persist_claim_verification(
         db=db,
         case_id=case_id,
         claim_text=claim_text,
@@ -495,13 +585,12 @@ Return ONLY the requested JSON object.
         confidence=confidence,
         reason=reason,
         sources=sources,
+        snapshot=snapshot,
     )
 
-    # 13. Synchronize claims and evidence relationships to Neo4j.
-    sync_claims_to_neo4j(db, case_id)
-    sync_claim_evidence_relationships(db, case_id)
-
     return {
+        "claim_id": persisted.id,
+        "revision": persisted.revision,
         "status": status,
         "confidence": confidence,
         "reason": reason,

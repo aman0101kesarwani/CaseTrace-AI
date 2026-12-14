@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, func
+from sqlalchemy import CheckConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.connection import Base
@@ -8,6 +9,19 @@ from app.database.connection import Base
 
 class Evidence(Base):
     __tablename__ = "evidence"
+
+
+    __table_args__ = (
+        CheckConstraint("claim_revision >= 1", name="ck_evidence_revision_positive"),
+        Index("ix_evidence_claim_revision", "claim_id", "claim_revision"),
+    )
+
+    claim_revision: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
+    )
 
     id: Mapped[int] = mapped_column(
         Integer,

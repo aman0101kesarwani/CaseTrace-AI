@@ -5,6 +5,7 @@ from app.auth_dependencies import get_current_user
 from app.authorization import require_case_access
 from app.database.connection import get_db
 from app.services.rag_service import generate_rag_answer
+from app.services.claim_revision import bind_verification_actor
 
 
 router = APIRouter(
@@ -33,6 +34,8 @@ def ask_case_question(
         db,
         current_user,
     )
+
+    bind_verification_actor(db, current_user.id)
 
     return generate_rag_answer(
         db=db,

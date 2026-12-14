@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -25,7 +25,6 @@ import {
   api,
   ApiCase,
   ApiClaim,
-  ApiClaimEvidenceResponse,
   ApiDocument,
   ApiEvent,
   ApiGraph,
@@ -40,9 +39,25 @@ import { ExtractedDates } from "@/components/extracted-dates/ExtractedDates";
 
 import { DocumentClassification } from "@/components/documents/DocumentClassification";
 
+import { ClaimsEvidence } from "@/components/claims/ClaimsEvidence";
+
 export const CaseWorkspace = () => {
   const { id } = useParams();
   const caseId = Number(id);
+
+  return (
+    <CaseWorkspaceContent
+      key={`workspace-${caseId}`}
+      caseId={caseId}
+    />
+  );
+};
+
+const CaseWorkspaceContent = ({
+  caseId,
+}: {
+  caseId: number;
+}) => {
 
   const [caseData, setCaseData] = useState<ApiCase | null>(null);
   const [caseSummary, setCaseSummary] = useState<ApiCaseSummary | null>(null);
@@ -53,21 +68,10 @@ export const CaseWorkspace = () => {
   const [eventCorrectionLoading, setEventCorrectionLoading] =
     useState(false);
   const [claims, setClaims] = useState<ApiClaim[]>([]);
-  const [selectedClaimId, setSelectedClaimId] = useState<number | null>(
-    null
-  );
-  const [reviewStatus, setReviewStatus] = useState("");
-  const [reviewNote, setReviewNote] = useState("");
-  const [reviewLoading, setReviewLoading] = useState(false);
-  const [reviewError, setReviewError] = useState<string | null>(null);
-  const [claimEvidence, setClaimEvidence] =
-    useState<ApiClaimEvidenceResponse | null>(null);
-  const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [graph, setGraph] = useState<ApiGraph | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [evidenceError, setEvidenceError] = useState<string | null>(null);
 
   const [ragQuestion, setRagQuestion] = useState("");
   const [ragResponse, setRagResponse] =
@@ -135,66 +139,50 @@ export const CaseWorkspace = () => {
     }
   }, [caseId]);
 
-  const handleClaimEvidence = async (claimId: number) => {
-    if (selectedClaimId === claimId) {
-      setSelectedClaimId(null);
-      setClaimEvidence(null);
-      setEvidenceError(null);
-      return;
-    }
+  const refreshGeneration = useRef(0);
+  const workspaceMounted = useRef(false);
+
+  useEffect(() => {
+    workspaceMounted.current = true;
+
+    return () => {
+      workspaceMounted.current = false;
+      refreshGeneration.current += 1;
+    };
+  }, [caseId]);
+
+  const refreshClaimsAndGraph = async () => {
+    if (!workspaceMounted.current) return;
+
+    const generation = ++refreshGeneration.current;
 
     try {
-      setSelectedClaimId(claimId);
-      setClaimEvidence(null);
-      setEvidenceError(null);
-      setEvidenceLoading(true);
-
-      const [evidence, review] = await Promise.all([
-        api.claimEvidence(claimId),
-        api.getClaimReview(claimId),
+      const [updatedClaims, updatedGraph] = await Promise.all([
+        api.claims(caseId),
+        api.graph(caseId),
       ]);
-      console.log("Human review loaded:", review);
 
-      setClaimEvidence(evidence);
+      if (!workspaceMounted.current) {
+        return;
+      }
 
-      setReviewStatus(review?.review_status ?? "");
-      setReviewNote(review?.reviewer_note ?? "");
-    } catch (e) {
-      setEvidenceError(
-        e instanceof Error
-          ? e.message
-          : "Unable to load claim evidence"
-      );
-    } finally {
-      setEvidenceLoading(false);
-    }
-  };
+      if (generation !== refreshGeneration.current) {
+        throw new Error(
+          "Refresh was superseded. Refresh again before continuing."
+        );
+      }
 
-  const handleClaimReview = async (claimId: number) => {
-    if (!reviewStatus) {
-      setReviewError("Please select a review status.");
-      return;
-    }
+      setClaims(updatedClaims.claims);
+      setGraph(updatedGraph);
+    } catch (failure) {
+      if (
+        workspaceMounted.current &&
+        generation === refreshGeneration.current
+      ) {
+        setGraph(null);
+      }
 
-    setReviewLoading(true);
-    setReviewError(null);
-
-    try {
-      await api.createClaimReview(claimId, {
-        review_status: reviewStatus,
-        reviewer_note: reviewNote || undefined,
-      });
-
-      setReviewStatus("");
-      setReviewNote("");
-    } catch (error) {
-      setReviewError(
-        error instanceof Error
-          ? error.message
-          : "Failed to save human review."
-      );
-    } finally {
-      setReviewLoading(false);
+      throw failure;
     }
   };
 
@@ -216,7 +204,19 @@ export const CaseWorkspace = () => {
         5
       );
 
+      if (!workspaceMounted.current) return;
+
       setRagResponse(response);
+
+      try {
+        await refreshClaimsAndGraph();
+      } catch {
+        if (workspaceMounted.current) {
+          setRagError(
+            "Answer generated, but claims or graph refresh failed."
+          );
+        }
+      }
     } catch (e) {
       setRagError(
         e instanceof Error
@@ -831,7 +831,7 @@ export const CaseWorkspace = () => {
 
         <CardContent>
           <KnowledgeGraph
-            key={caseId}
+            key={`graph-${caseId}`}
             graph={graph}
             onRefresh={async () => {
               const refreshed = await api.graph(caseId);
@@ -846,275 +846,12 @@ export const CaseWorkspace = () => {
       </Card>
 
       {/* Claims & Evidence */}
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            Claims & Evidence
-          </CardTitle>
-        </CardHeader>
-
-        <CardContent>
-          {claims.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No verified claims have been recorded
-              for this case yet.
-            </p>
-          ) : (
-            <div className="space-y-4">
-              {claims.map((claim) => (
-                <div
-                  key={claim.id}
-                  className="rounded-lg border p-4 space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="space-y-2">
-                      <div className="text-sm font-semibold">
-                        Claim #{claim.id}
-                      </div>
-
-                      <p className="text-sm">
-                        {claim.claim_text}
-                      </p>
-                    </div>
-
-                    <Button
-                      variant="outline"
-                      onClick={() =>
-                        handleClaimEvidence(claim.id)
-                      }
-                    >
-                      {selectedClaimId === claim.id
-                        ? "Hide Evidence"
-                        : "View Evidence"}
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    {claim.status && (
-                      <span className="rounded-full border px-2 py-1">
-                        Status: {claim.status}
-                      </span>
-                    )}
-
-                    {claim.confidence !== null && (
-                      <span className="rounded-full border px-2 py-1">
-                        Confidence:{" "}
-                        {Math.round(
-                          claim.confidence * 100
-                        )}
-                        %
-                      </span>
-                    )}
-                  </div>
-
-                  {claim.reason && (
-                    <div className="rounded-md bg-muted p-3">
-                      <p className="text-xs font-medium">
-                        Verification Reason
-                      </p>
-
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {claim.reason}
-                      </p>
-                    </div>
-                  )}
-
-                  {selectedClaimId === claim.id && (
-                    <div className="border-t pt-4">
-                      {evidenceLoading && (
-                        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          Loading evidence...
-                        </div>
-                      )}
-
-                      {evidenceError && (
-                        <div className="rounded-md border border-red-300 bg-red-50 p-3 text-sm">
-                          {evidenceError}
-                        </div>
-                      )}
-
-                      {!evidenceLoading &&
-                        !evidenceError &&
-                        claimEvidence && (
-                          <div className="space-y-4">
-                            <div>
-                              <h3 className="text-sm font-semibold">
-                                Evidence Sources
-                              </h3>
-
-                              <p className="text-xs text-muted-foreground">
-                                {claimEvidence.evidence.length} mapped
-                                evidence source
-                                {claimEvidence.evidence.length === 1
-                                  ? ""
-                                  : "s"}
-                              </p>
-                            </div>
-
-                            {claimEvidence.evidence.length === 0 ? (
-                              <p className="text-sm text-muted-foreground">
-                                No evidence has been mapped to this claim.
-                              </p>
-                            ) : (
-                              <div className="space-y-3">
-                                {claimEvidence.evidence.map(
-                                  (evidence) => (
-                                    <div
-                                      key={evidence.id}
-                                      className="rounded-md border p-4 space-y-3"
-                                    >
-                                      <div className="flex items-start justify-between gap-4">
-                                        <div className="flex items-start gap-3">
-                                          <FileText className="mt-0.5 h-5 w-5 shrink-0" />
-
-                                          <div>
-                                            <p className="font-medium">
-                                              {evidence.document_name}
-                                            </p>
-
-                                            <p className="text-xs text-muted-foreground">
-                                              Page{" "}
-                                              {evidence.page_number}
-                                              {" • "}
-                                              Chunk{" "}
-                                              {evidence.chunk_index}
-                                            </p>
-                                          </div>
-                                        </div>
-
-                                        <span className="text-xs rounded-full border px-2 py-1">
-                                          {evidence.relevance_score !==
-                                            null
-                                            ? `${Math.round(
-                                              evidence.relevance_score *
-                                              100
-                                            )}% relevance`
-                                            : "Relevance unavailable"}
-                                        </span>
-                                      </div>
-
-                                      <div className="rounded-md bg-muted p-3">
-                                        <p className="text-sm whitespace-pre-wrap">
-                                          {evidence.text}
-                                        </p>
-                                      </div>
-
-                                      <div className="flex items-center justify-between gap-3">
-                                        <span className="text-xs text-muted-foreground">
-                                          Evidence type:{" "}
-                                          {evidence.evidence_type ||
-                                            "Not specified"}
-                                        </span>
-
-                                        <Link
-                                          to={`/cases/${caseId}/documents/${evidence.document_id}/pages/${evidence.page_number}?highlight=${encodeURIComponent(
-                                            evidence.text
-                                          )}`}
-                                        >
-                                          <Button
-                                            variant="outline"
-                                            size="sm"
-                                          >
-                                            <ExternalLink className="mr-2 h-4 w-4" />
-                                            Open Source Page
-                                          </Button>
-                                        </Link>
-                                      </div>
-                                    </div>
-                                  )
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                      {/* Human Review */}
-                      <div className="mt-6 border-t pt-4 space-y-4">
-                        <div>
-                          <h3 className="text-sm font-semibold">
-                            Human Review
-                          </h3>
-
-                          <p className="text-xs text-muted-foreground">
-                            Review the AI verification result for this claim.
-                          </p>
-                        </div>
-
-                        <div className="space-y-2">
-                          <label className="text-sm font-medium">
-                            Review Status
-                          </label>
-
-                          <select
-                            value={reviewStatus}
-                            onChange={(event) =>
-                              setReviewStatus(event.target.value)
-                            }
-                            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                          >
-                            <option value="">
-                              Select review status
-                            </option>
-
-                            <option value="APPROVED">
-                              Approved
-                            </option>
-
-                            <option value="REJECTED">
-                              Rejected
-                            </option>
-
-                            <option value="NEEDS_REVIEW">
-                              Needs Review
-                            </option>
-                          </select>
-                        </div>
-
-                        <div className="space-y-2">
-                          <label className="text-sm font-medium">
-                            Reviewer Note
-                          </label>
-
-                          <textarea
-                            value={reviewNote}
-                            onChange={(event) =>
-                              setReviewNote(event.target.value)
-                            }
-                            placeholder="Add a note about your review..."
-                            className="min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                          />
-                        </div>
-
-                        {reviewError && (
-                          <div className="rounded-md border border-red-300 bg-red-50 p-3 text-sm">
-                            {reviewError}
-                          </div>
-                        )}
-
-                        <Button
-                          onClick={() =>
-                            handleClaimReview(claim.id)
-                          }
-                          disabled={reviewLoading}
-                        >
-                          {reviewLoading && (
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                          )}
-
-                          {reviewLoading
-                            ? "Saving Review..."
-                            : "Save Human Review"}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <ClaimsEvidence
+        key={`claims-${caseId}`}
+        caseId={caseId}
+        claims={claims}
+        onRefresh={refreshClaimsAndGraph}
+      />
 
       {/* Case Timeline */}
       <Card>
@@ -1269,7 +1006,7 @@ export const CaseWorkspace = () => {
       </Dialog>
 
       <ExtractedDates
-        key={caseId}
+        key={`dates-${caseId}`}
         caseId={caseId}
         documents={documents}
       />

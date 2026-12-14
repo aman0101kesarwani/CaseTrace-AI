@@ -1,6 +1,14 @@
+import math
+
 from sqlalchemy.orm import Session
 
 from app.models.claim import Claim
+from app.models.evidence import Evidence
+from app.services.claim_revision import (
+    ClaimRevisionSnapshot,
+    resolve_verification_claim,
+    enqueue_claim_graph_sync,
+)
 from app.services.evidence_mapping import create_evidence_mapping
 
 
@@ -13,48 +21,90 @@ def persist_claim_verification(
     reason: str,
     sources: list[dict],
     relevance_score_key: str = "similarity",
+    *,
+    snapshot: ClaimRevisionSnapshot,
 ) -> Claim:
-    """
-    Persist a claim verification result and its evidence mappings.
 
-    The claim is reused when the same claim text already exists
-    for the same case.
-    """
+    try:
 
-    claim = (
-        db.query(Claim)
-        .filter(
-            Claim.case_id == case_id,
-            Claim.claim_text == claim_text,
+        if (
+            snapshot.case_id != case_id
+            or snapshot.claim_text != claim_text
+        ):
+            raise ValueError("Verification snapshot mismatch.")
+
+        if status not in {
+            "SUPPORTED",
+            "CONTRADICTED",
+            "INSUFFICIENT",
+        }:
+            raise ValueError("Invalid verification status.")
+
+        if not math.isfinite(confidence) or not 0 <= confidence <= 1:
+            raise ValueError("Invalid verification confidence.")
+
+        claim = resolve_verification_claim(
+            db,
+            snapshot,
         )
-        .first()
-    )
 
-    if claim is None:
-        claim = Claim(
-            case_id=case_id,
-            claim_text=claim_text,
+        current_chunk_ids = set()
+
+        for source in sources:
+
+            chunk_id = source["id"]
+
+            if chunk_id in current_chunk_ids:
+                continue
+
+            current_chunk_ids.add(chunk_id)
+
+            create_evidence_mapping(
+                db=db,
+                claim_id=claim.id,
+                claim_revision=claim.revision,
+                document_chunk_id=chunk_id,
+                relevance_score=source.get(
+                    relevance_score_key,
+                    source.get("similarity"),
+                ),
+                evidence_type="RELEVANT",
+            )
+
+        # Replace obsolete mappings for this revision only.
+        # Historical revisions are never deleted here.
+        obsolete = db.query(Evidence).filter(
+            Evidence.claim_id == claim.id,
+            Evidence.claim_revision == claim.revision,
         )
-        db.add(claim)
+
+        if current_chunk_ids:
+            obsolete = obsolete.filter(
+                ~Evidence.document_chunk_id.in_(
+                    current_chunk_ids
+                )
+            )
+
+        obsolete.delete(synchronize_session=False)
+
+        claim.status = status
+        claim.confidence = confidence
+        claim.reason = reason
+
+        enqueue_claim_graph_sync(db, claim.id)
+
         db.flush()
 
-    claim.status = status
-    claim.confidence = confidence
-    claim.reason = reason
+        # Capture this transaction's result before releasing
+        # the row lock. Do not reload a potentially newer
+        # claim revision after commit.
+        db.refresh(claim)
+        db.expunge(claim)
+        db.commit()
 
-    db.commit()
-    db.refresh(claim)
+        return claim
 
-    for source in sources:
-        create_evidence_mapping(
-            db=db,
-            claim_id=claim.id,
-            document_chunk_id=source["id"],
-            relevance_score=source.get(
-                relevance_score_key,
-                source.get("similarity"),
-            ),
-            evidence_type="RELEVANT",
-        )
+    except Exception:
 
-    return claim
+        db.rollback()
+        raise

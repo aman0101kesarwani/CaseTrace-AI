@@ -1,4 +1,9 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from app.services.claim_revision import (
+    ClaimRevisionSnapshot,
+    bind_verification_actor,
+)
 from sqlalchemy.orm import Session
 
 from app.auth_dependencies import get_current_user
@@ -47,6 +52,8 @@ def verify_case_claim(
         current_user,
     )
 
+    bind_verification_actor(db, current_user.id)
+
     return verify_claim(
         db=db,
         claim_text=claim,
@@ -84,6 +91,7 @@ def list_case_claims(
             {
                 "id": claim.id,
                 "claim_text": claim.claim_text,
+                "revision": claim.revision,
                 "status": claim.status,
                 "confidence": claim.confidence,
                 "reason": claim.reason,
@@ -127,6 +135,7 @@ def list_claim_evidence(
         )
         .filter(
             Evidence.claim_id == claim_id,
+            Evidence.claim_revision == claim.revision,
             Document.case_id == claim.case_id,
             DocumentPage.document_id == Document.id,
         )
@@ -137,9 +146,11 @@ def list_claim_evidence(
     return {
         "claim_id": claim.id,
         "claim_text": claim.claim_text,
+        "revision": claim.revision,
         "evidence": [
             {
                 "id": evidence.id,
+                "claim_revision": evidence.claim_revision,
                 "document_chunk_id": chunk.id,
                 "document_id": document.id,
                 "document_name": document.file_name,
@@ -166,7 +177,7 @@ def get_claim_review(
     Return the latest human review for a claim.
     """
 
-    require_claim_access(
+    claim = require_claim_access(
         claim_id,
         db,
         current_user,
@@ -174,7 +185,10 @@ def get_claim_review(
 
     review = (
         db.query(HumanClaimReview)
-        .filter(HumanClaimReview.claim_id == claim_id)
+        .filter(
+            HumanClaimReview.claim_id == claim_id,
+            HumanClaimReview.claim_revision == claim.revision,
+        )
         .order_by(HumanClaimReview.reviewed_at.desc(), HumanClaimReview.id.desc())
         .first()
     )
@@ -185,7 +199,74 @@ def get_claim_review(
     return {
         "id": review.id,
         "claim_id": review.claim_id,
+        "claim_revision": review.claim_revision,
         "review_status": review.review_status,
         "reviewer_note": review.reviewer_note,
         "reviewed_at": review.reviewed_at,
     }
+
+class ClaimReverificationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(
+        ge=1,
+        strict=True,
+    )
+
+    limit: int = Field(
+        default=5,
+        ge=1,
+        le=10,
+        strict=True,
+    )
+
+
+@router.post("/{claim_id}/reverify")
+def reverify_existing_claim(
+    claim_id: int,
+    payload: ClaimReverificationCreate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    claim = require_claim_access(
+        claim_id,
+        db,
+        current_user,
+    )
+
+    if claim.revision != payload.expected_revision:
+        raise HTTPException(
+            status_code=409,
+            detail="Claim revision changed. Refresh and try again.",
+        )
+
+    snapshot = ClaimRevisionSnapshot(
+        case_id=claim.case_id,
+        claim_text=claim.claim_text,
+        claim_id=claim.id,
+        revision=claim.revision,
+    )
+
+    bind_verification_actor(db, current_user.id)
+
+    result = verify_claim(
+        db=db,
+        claim_text=snapshot.claim_text,
+        case_id=snapshot.case_id,
+        limit=payload.limit,
+        snapshot=snapshot,
+    )
+
+    if (
+        result.get("claim_id") != snapshot.claim_id
+        or result.get("revision") != snapshot.revision
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Verification did not complete for the requested "
+                "revision. Refresh the claim before retrying."
+            ),
+        )
+
+    return result

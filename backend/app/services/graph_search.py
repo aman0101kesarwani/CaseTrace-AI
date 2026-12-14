@@ -1,4 +1,9 @@
+from sqlalchemy import func, or_, case
+
+from app.database.connection import SessionLocal
 from app.database.neo4j import get_neo4j_driver
+from app.models.claim import Claim
+from app.models.claim_graph_sync import ClaimGraphSync
 
 
 def graph_search(
@@ -19,6 +24,9 @@ def graph_search(
         if term.strip()
     ]
 
+    if limit <= 0:
+        return []
+
     if not query_terms:
         return []
 
@@ -27,6 +35,7 @@ def graph_search(
     cypher = """
         MATCH (n)
         WHERE n.case_id = $case_id
+          AND NOT n:Claim
           AND any(
               term IN $query_terms
               WHERE
@@ -66,7 +75,7 @@ def graph_search(
             limit=limit,
         )
 
-        return [
+        graph_results = [
             {
                 "postgres_id": record["postgres_id"],
                 "labels": record["labels"],
@@ -75,3 +84,77 @@ def graph_search(
             }
             for record in result
         ]
+
+    # Claims are read from PostgreSQL, not from potentially
+    # stale Neo4j claim properties.
+    with SessionLocal() as db:
+
+        predicates = [
+            func.strpos(
+                func.lower(Claim.claim_text),
+                term,
+            ) > 0
+            for term in query_terms
+        ]
+
+        matched_count = sum(
+            case((predicate, 1), else_=0)
+            for predicate in predicates
+        )
+
+        rows = (
+            db.query(
+                Claim,
+                ClaimGraphSync.claim_id.label("pending_id"),
+                matched_count.label("matched_count"),
+            )
+            .outerjoin(
+                ClaimGraphSync,
+                ClaimGraphSync.claim_id == Claim.id,
+            )
+            .filter(
+                Claim.case_id == case_id,
+                or_(*predicates),
+            )
+            .order_by(
+                matched_count.desc(),
+                Claim.id,
+            )
+            .limit(limit)
+            .all()
+        )
+
+        for claim, pending_id, matches in rows:
+
+            graph_results.append({
+                "postgres_id": claim.id,
+                "labels": ["Claim"],
+                "properties": {
+                    "postgres_id": claim.id,
+                    "case_id": claim.case_id,
+                    "claim_text": claim.claim_text,
+                    "revision": claim.revision,
+                    "status": claim.status,
+                    "confidence": claim.confidence,
+                    "reason": claim.reason,
+                    "created_at": (
+                        claim.created_at.isoformat()
+                        if claim.created_at
+                        else None
+                    ),
+                    "graph_sync_pending": pending_id is not None,
+                },
+                "graph_score": (
+                    float(matches) / len(query_terms)
+                ),
+            })
+
+    graph_results.sort(
+        key=lambda item: (
+            -item["graph_score"],
+            item["postgres_id"] is None,
+            item["postgres_id"] or 0,
+        )
+    )
+
+    return graph_results[:limit]

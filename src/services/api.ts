@@ -233,6 +233,7 @@ export type ApiCaseSummary = {
 
 export type ApiHumanClaimReview = {
   id: number;
+  claim_revision: number;
   claim_id: number;
   review_status: string;
   reviewer_note: string | null;
@@ -240,6 +241,7 @@ export type ApiHumanClaimReview = {
 };
 
 export type HumanClaimReviewCreate = {
+  expected_revision: number;
   review_status: string;
   reviewer_note?: string;
 };
@@ -376,6 +378,7 @@ export type ApiEvent = {
 
 export type ApiClaim = {
   id: number;
+  revision: number;
   claim_text: string;
   status: string | null;
   confidence: number | null;
@@ -385,6 +388,7 @@ export type ApiClaim = {
 
 export type ApiEvidence = {
   id: number;
+  claim_revision: number;
   document_chunk_id: number;
   document_id: number;
   document_name: string;
@@ -404,6 +408,7 @@ export type ApiClaimsResponse = {
 
 export type ApiClaimEvidenceResponse = {
   claim_id: number;
+  revision: number;
   claim_text: string;
   evidence: ApiEvidence[];
 };
@@ -516,7 +521,62 @@ export type ApiRelationshipCorrection = {
   corrected_at: string;
 };
 
+export type ClaimCorrectionCreate = {
+  field_name: "claim_text";
+  corrected_value: string;
+  expected_revision: number;
+};
+
+export type ApiClaimCorrection = {
+  id: number;
+  claim_id: number;
+  corrected_by: number | null;
+  field_name: string;
+  original_value: string;
+  corrected_value: string;
+  original_revision: number;
+  corrected_revision: number;
+  previous_status: string | null;
+  previous_confidence: number | null;
+  previous_reason: string | null;
+  corrected_at: string;
+};
+
 export const api = {
+  correctClaim: (
+    claimId: number,
+    data: ClaimCorrectionCreate
+  ) =>
+    request<ApiClaimCorrection>(
+      `/claims/${claimId}/correction`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }
+    ),
+
+  claimCorrections: (claimId: number) =>
+    request<ApiClaimCorrection[]>(
+      `/claims/${claimId}/corrections`
+    ),
+
+  reverifyClaim: (
+    claimId: number,
+    expectedRevision: number
+  ) =>
+    request<{
+      claim_id: number;
+      revision: number;
+    }>(
+      `/claims/${claimId}/reverify`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          expected_revision: expectedRevision,
+        }),
+      }
+    ),
+
   login: (email: string, password: string) =>
     request<LoginResponse>(
       "/auth/login",
@@ -574,7 +634,7 @@ export const api = {
     ),
 
   getClaimReview: (claimId: number) =>
-    request<ApiHumanClaimReview>(
+    request<ApiHumanClaimReview | null>(
       `/claims/${claimId}/review`
     ),
 
