@@ -664,24 +664,18 @@ def sync_case_relationships_to_neo4j(
     db: Session,
     case_id: int,
 ) -> int:
-    """
-    Synchronize PostgreSQL extracted relationships for a case
-    into Neo4j.
-
-    PostgreSQL remains the source of truth for extracted
-    relationships. Neo4j stores the graph representation
-    used for relationship traversal and visualization.
-
-    The current MVP supports the relationship types produced
-    by the deterministic relationship extraction service.
-    """
-
     from app.models.relationship import Relationship
+    from app.services.relationship_graph_sync import (
+        SUPPORTED_TYPES,
+        sync_relationship_edge,
+    )
 
     relationships = (
         db.query(Relationship)
         .filter(Relationship.case_id == case_id)
         .order_by(Relationship.id)
+        .populate_existing()
+        .with_for_update()
         .all()
     )
 
@@ -689,65 +683,28 @@ def sync_case_relationships_to_neo4j(
         return 0
 
     driver = get_neo4j_driver()
-    relationship_count = 0
+    count = 0
 
     with driver.session() as session:
         for relationship in relationships:
             if (
                 relationship.source_entity_id is None
                 or relationship.target_event_id is None
+                or relationship.target_entity_id is not None
+                or relationship.source_event_id is not None
+                or relationship.relationship_type not in SUPPORTED_TYPES
             ):
                 continue
 
-            relationship_type = relationship.relationship_type.upper()
-
-            if relationship_type == "INVOLVED_IN":
-                query = """
-                    MATCH (source:Entity {postgres_id: $source_entity_id})
-                    MATCH (target:Event {postgres_id: $target_event_id})
-                    MERGE (source)-[r:INVOLVED_IN {postgres_id: $relationship_id}]->(target)
-                    SET r.case_id = $case_id,
-                        r.confidence = $confidence,
-                        r.description = $description,
-                        r.source_document_id = $source_document_id,
-                        r.source_page_id = $source_page_id
-                    RETURN count(r) AS matched
-                """
-
-            elif relationship_type == "ASSOCIATED_WITH":
-                query = """
-                    MATCH (source:Entity {postgres_id: $source_entity_id})
-                    MATCH (target:Event {postgres_id: $target_event_id})
-                    MERGE (source)-[r:ASSOCIATED_WITH {postgres_id: $relationship_id}]->(target)
-                    SET r.case_id = $case_id,
-                        r.confidence = $confidence,
-                        r.description = $description,
-                        r.source_document_id = $source_document_id,
-                        r.source_page_id = $source_page_id
-                    RETURN count(r) AS matched
-                """
-
-            else:
-                continue
-
-            result = session.run(
-                query,
-                source_entity_id=relationship.source_entity_id,
-                target_event_id=relationship.target_event_id,
-                relationship_id=relationship.id,
-                case_id=relationship.case_id,
-                confidence=relationship.confidence,
-                description=relationship.description,
-                source_document_id=relationship.source_document_id,
-                source_page_id=relationship.source_page_id,
+            session.execute_write(
+                sync_relationship_edge,
+                relationship,
+                True,
             )
 
-            record = result.single()
+            count += 1
 
-            if record and record["matched"] > 0:
-                relationship_count += 1
-
-    return relationship_count
+    return count
 
 
 

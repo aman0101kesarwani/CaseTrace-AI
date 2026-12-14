@@ -1,5 +1,6 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { RelationshipCorrection } from "./RelationshipCorrection";
 
 import {
   Background,
@@ -23,6 +24,7 @@ import type {
 
 type KnowledgeGraphProps = {
   graph: ApiGraph | null;
+  onRefresh: () => Promise<void>;
 };
 
 type GraphFilters = {
@@ -506,6 +508,26 @@ const toNode = (
 
 
 
+const getRelationshipSelectionKey = (
+  relationship: ApiGraphRelationship
+): string => {
+  const postgresId = relationship.postgres_id;
+
+  if (
+    typeof postgresId === "number" &&
+    Number.isSafeInteger(postgresId) &&
+    postgresId > 0 &&
+    (
+      relationship.type === "INVOLVED_IN" ||
+      relationship.type === "ASSOCIATED_WITH"
+    )
+  ) {
+    return `postgres-relationship:${postgresId}`;
+  }
+
+  return `neo4j-relationship:${String(relationship.id)}`;
+};
+
 const toEdge = (
   relationship: ApiGraphRelationship,
   index: number,
@@ -527,7 +549,7 @@ const toEdge = (
 
   const isSelected =
     selectedRelationshipId ===
-    String(relationship.id);
+    getRelationshipSelectionKey(relationship);
 
   const relationshipColor =
     getRelationshipColor(relationship.type);
@@ -605,6 +627,7 @@ const formatPropertyValue = (
 
 export const KnowledgeGraph = ({
   graph,
+  onRefresh,
 }: KnowledgeGraphProps) => {
   const [filters, setFilters] =
     useState<GraphFilters>({
@@ -826,6 +849,18 @@ export const KnowledgeGraph = ({
   ]);
 
   useEffect(() => {
+    // An inactive search must not clear a manually
+    // selected node or relationship after graph refresh.
+    if (!searchQuery.trim()) {
+      return;
+    }
+
+    // Preserve a manually selected relationship while
+    // refreshed graph data recalculates search matches.
+    if (selectedRelationshipId !== null) {
+      return;
+    }
+
     if (searchMatches.length === 0) {
       setSearchMatchIndex(0);
       setSelectedNodeId(null);
@@ -850,12 +885,16 @@ export const KnowledgeGraph = ({
   }, [
     searchMatches,
     searchMatchIndex,
+    searchQuery,
+    selectedRelationshipId,
   ]);
 
   const goToPreviousSearchMatch = () => {
     if (searchMatches.length === 0) {
       return;
     }
+
+    setSelectedRelationshipId(null);
 
     setSearchMatchIndex(
       (current) =>
@@ -868,6 +907,8 @@ export const KnowledgeGraph = ({
     if (searchMatches.length === 0) {
       return;
     }
+
+    setSelectedRelationshipId(null);
 
     setSearchMatchIndex(
       (current) =>
@@ -1072,34 +1113,21 @@ export const KnowledgeGraph = ({
       );
     }, [graph, sourceEvidencePages]);
 
-  const counts =
-    visibleGraph.nodes.reduce(
+  const nodes = useMemo(() => {
+    const counts = visibleGraph.nodes.reduce(
       (result, node) => {
         const type = getNodeType(node);
-
-        result[type] =
-          (result[type] || 0) + 1;
-
+        result[type] = (result[type] || 0) + 1;
         return result;
       },
-      {} as Record<
-        string,
-        number
-      >
+      {} as Record<string, number>
     );
 
-  const connectedNodeIds =
-    new Set<string>();
+    const connectedNodeIds = new Set<string>();
 
-  selectedRelationships.forEach(
-    (relationship) => {
-      const source = String(
-        relationship.source
-      );
-
-      const target = String(
-        relationship.target
-      );
+    selectedRelationships.forEach((relationship) => {
+      const source = String(relationship.source);
+      const target = String(relationship.target);
 
       if (source === selectedNodeId) {
         connectedNodeIds.add(target);
@@ -1108,49 +1136,80 @@ export const KnowledgeGraph = ({
       if (target === selectedNodeId) {
         connectedNodeIds.add(source);
       }
-    }
+    });
+
+    const rowIndexes: Record<string, number> = {};
+
+    return visibleGraph.nodes.map((node) => {
+      const type = getNodeType(node);
+      const index = rowIndexes[type] || 0;
+
+      rowIndexes[type] = index + 1;
+
+      return toNode(
+        node,
+        index,
+        counts,
+        selectedNodeId,
+        connectedNodeIds,
+        searchQuery,
+        layoutMode,
+        focusSelectedNode
+      );
+    });
+  }, [
+    visibleGraph.nodes,
+    selectedRelationships,
+    selectedNodeId,
+    searchQuery,
+    layoutMode,
+    focusSelectedNode,
+  ]);
+
+  const edges = useMemo(
+    () =>
+      visibleGraph.relationships.map(
+        (relationship, index) =>
+          toEdge(
+            relationship,
+            index,
+            selectedNodeId,
+            selectedRelationshipId
+          )
+      ),
+    [
+      visibleGraph.relationships,
+      selectedNodeId,
+      selectedRelationshipId,
+    ]
   );
 
-  const rowIndexes: Record<
-    string,
-    number
-  > = {};
+  useEffect(() => {
+    if (!reactFlowInstance || !graph || !graph.nodes.length) {
+      return;
+    }
 
-  const nodes =
-    visibleGraph.nodes.map(
-      (node) => {
-        const type =
-          getNodeType(node);
+    let secondFrame = 0;
 
-        const index =
-          rowIndexes[type] || 0;
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => {
+        void reactFlowInstance.fitView({
+          padding: 0.15,
+          minZoom: 0.3,
+          maxZoom: 1.2,
+          duration: 0,
+        });
+      });
+    });
 
-        rowIndexes[type] =
-          index + 1;
+    return () => {
+      cancelAnimationFrame(firstFrame);
 
-        return toNode(
-          node,
-          index,
-          counts,
-          selectedNodeId,
-          connectedNodeIds,
-          searchQuery,
-          layoutMode,
-          focusSelectedNode
-        );
+      if (secondFrame) {
+        cancelAnimationFrame(secondFrame);
       }
-    );
-
-  const edges =
-    visibleGraph.relationships.map(
-      (relationship, index) =>
-        toEdge(
-          relationship,
-          index,
-          selectedNodeId,
-          selectedRelationshipId
-        )
-    );
+    };
+  }, [graph, reactFlowInstance]);
 
   const handleNodeClick: NodeMouseHandler =
     (_event, node) => {
@@ -1175,9 +1234,18 @@ export const KnowledgeGraph = ({
     (event, edge) => {
       event.stopPropagation();
 
+      const relationship =
+        visibleGraph.relationships.find(
+          (item) => String(item.id) === String(edge.id)
+        );
+
+      if (!relationship) {
+        return;
+      }
+
       setSelectedNodeId(String(edge.source));
       setSelectedRelationshipId(
-        String(edge.id)
+        getRelationshipSelectionKey(relationship)
       );
       setFocusSelectedNode(false);
 
@@ -1206,7 +1274,7 @@ export const KnowledgeGraph = ({
     selectedRelationshipId && graph
       ? graph.relationships.find(
         (relationship) =>
-          String(relationship.id) ===
+          getRelationshipSelectionKey(relationship) ===
           selectedRelationshipId
       ) ?? null
       : null;
@@ -1404,6 +1472,8 @@ export const KnowledgeGraph = ({
                   type="text"
                   value={searchQuery}
                   onChange={(event) => {
+                    setSelectedRelationshipId(null);
+                    setSelectedNodeId(null);
                     setSearchQuery(event.target.value);
                     setSearchMatchIndex(0);
                   }}
@@ -2251,6 +2321,12 @@ export const KnowledgeGraph = ({
                     </span>
                   </div>
                 ))}
+
+                <RelationshipCorrection
+                  key={`${graph?.case_id}-${getRelationshipSelectionKey(selectedRelationship)}`}
+                  relationship={selectedRelationship}
+                  onRefresh={onRefresh}
+                />
 
                 {canOpenSelectedRelationshipSource ? (
                   <div className="flex items-center justify-between gap-4 pt-3">

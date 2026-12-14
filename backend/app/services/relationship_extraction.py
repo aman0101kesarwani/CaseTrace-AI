@@ -3,6 +3,8 @@ from sqlalchemy.orm import Session
 from app.models.entity import Entity
 from app.models.event import Event
 from app.models.relationship import Relationship
+from app.models.relationship_correction import RelationshipCorrection
+from app.models.case import Case
 
 
 def extract_and_save_case_relationships(
@@ -26,6 +28,24 @@ def extract_and_save_case_relationships(
     document and page because the event provides the textual
     evidence establishing the relationship.
     """
+
+    # Serialize extraction for this case, including new inserts.
+    db.query(Case).filter(
+        Case.id == case_id
+    ).with_for_update().one()
+
+    # Acquire existing relationship locks in a deterministic
+    # order before processing individual entity-event pairs.
+    # This matches normal Neo4j relationship synchronization.
+    locked_relationships = (
+        db.query(Relationship)
+        .filter(Relationship.case_id == case_id)
+        .order_by(Relationship.id)
+        .populate_existing()
+        .with_for_update()
+        .all()
+    )
+
 
     entities = (
         db.query(Entity)
@@ -150,24 +170,47 @@ def extract_and_save_case_relationships(
             # PREVENT DUPLICATES
             # ---------------------------------------------
 
-            existing = (
+
+            matches = (
                 db.query(Relationship)
                 .filter(
                     Relationship.case_id == case_id,
                     Relationship.source_entity_id == entity.id,
                     Relationship.target_event_id == event.id,
-                    Relationship.relationship_type == relationship_type,
+                    Relationship.source_event_id.is_(None),
+                    Relationship.target_entity_id.is_(None),
                 )
-                .first()
+                .order_by(Relationship.id)
+                .populate_existing()
+                .with_for_update()
+                .all()
             )
 
-            if existing:
-                # Keep existing relationship but update its
-                # provenance to the event source.
-                existing.source_document_id = event.document_id
-                existing.source_page_id = event.page_id
-                existing.description = description
-                existing.confidence = confidence
+            if len(matches) > 1:
+                raise RuntimeError(
+                    "Ambiguous existing relationship endpoint pair"
+                )
+
+            if matches:
+                existing = matches[0]
+
+                manually_corrected = (
+                    db.query(RelationshipCorrection.id)
+                    .filter(
+                        RelationshipCorrection.relationship_id
+                        == existing.id
+                    )
+                    .first()
+                    is not None
+                )
+
+                # Preserve all manually reviewed values and provenance.
+                if not manually_corrected:
+                    existing.relationship_type = relationship_type
+                    existing.source_document_id = event.document_id
+                    existing.source_page_id = event.page_id
+                    existing.description = description
+                    existing.confidence = confidence
 
                 saved_relationships.append(existing)
                 continue

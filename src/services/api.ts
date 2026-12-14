@@ -501,6 +501,21 @@ export type ApiGraph = {
   relationships: ApiGraphRelationship[];
 };
 
+export type RelationshipCorrectionCreate = {
+  field_name: "relationship_type" | "description";
+  corrected_value: string;
+};
+
+export type ApiRelationshipCorrection = {
+  id: number;
+  relationship_id: number;
+  corrected_by: number | null;
+  field_name: string;
+  original_value: string | null;
+  corrected_value: string;
+  corrected_at: string;
+};
+
 export const api = {
   login: (email: string, password: string) =>
     request<LoginResponse>(
@@ -682,6 +697,18 @@ export const api = {
   getContradictionHistory: (caseId: number) =>
     request<ApiContradictionHistoryItem[]>(
       `/contradictions/history?case_id=${caseId}`
+    ),
+
+  correctRelationship: (
+    relationshipId: number,
+    data: RelationshipCorrectionCreate
+  ) =>
+    request<ApiRelationshipCorrection>(
+      `/relationships/${relationshipId}/correction`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }
     ),
 
   graph: (caseId: number) =>

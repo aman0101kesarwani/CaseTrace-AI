@@ -16,3 +16,6 @@ from app.models.event_graph_sync import EventGraphSync
 from app.models.date_correction import DateCorrection
 from app.models.document_correction import DocumentCorrection
 from app.models.document_graph_sync import DocumentGraphSync
+
+from app.models.relationship_correction import RelationshipCorrection
+from app.models.relationship_graph_sync import RelationshipGraphSync

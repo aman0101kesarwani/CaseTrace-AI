@@ -830,7 +830,18 @@ export const CaseWorkspace = () => {
         </CardHeader>
 
         <CardContent>
-          <KnowledgeGraph graph={graph} />
+          <KnowledgeGraph
+            key={caseId}
+            graph={graph}
+            onRefresh={async () => {
+              const refreshed = await api.graph(caseId);
+              setGraph((current) =>
+                current?.case_id === caseId
+                  ? refreshed
+                  : current
+              );
+            }}
+          />
         </CardContent>
       </Card>
 
