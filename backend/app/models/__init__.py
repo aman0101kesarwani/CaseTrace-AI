@@ -12,3 +12,4 @@ from app.models.evidence import Evidence
 from app.models.human_claim_review import HumanClaimReview
 from app.models.entity_correction import EntityCorrection
 from app.models.event_correction import EventCorrection
+from app.models.event_graph_sync import EventGraphSync

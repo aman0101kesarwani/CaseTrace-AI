@@ -298,29 +298,44 @@ export const CaseWorkspace = () => {
         corrected_value: string | null;
       }[] = [];
 
-      if (editingEvent.event_date !== originalEvent.event_date) {
+      const correctedDate = editingEvent.event_date || null;
+      const correctedType = editingEvent.event_type?.trim() || null;
+      const correctedDescription = editingEvent.description.trim();
+
+      if (!correctedDescription) {
+        throw new Error("Event description cannot be empty.");
+      }
+
+      if (correctedType && correctedType.length > 100) {
+        throw new Error("Event type cannot exceed 100 characters.");
+      }
+
+      if (correctedDate !== originalEvent.event_date) {
         corrections.push({
           field_name: "event_date",
-          corrected_value: editingEvent.event_date,
+          corrected_value: correctedDate,
         });
       }
 
-      if (editingEvent.event_type !== originalEvent.event_type) {
+      if (correctedType !== originalEvent.event_type) {
         corrections.push({
           field_name: "event_type",
-          corrected_value: editingEvent.event_type,
+          corrected_value: correctedType,
         });
       }
 
-      if (editingEvent.description !== originalEvent.description) {
+      if (correctedDescription !== originalEvent.description) {
         corrections.push({
           field_name: "description",
-          corrected_value: editingEvent.description,
+          corrected_value: correctedDescription,
         });
       }
 
-      for (const correction of corrections) {
-        await api.correctEvent(editingEvent.id, correction);
+      if (corrections.length > 0) {
+        await api.correctEventBatch(
+          editingEvent.id,
+          corrections
+        );
       }
 
       setEditingEvent(null);

@@ -108,7 +108,7 @@ export type ApiEventCorrection = {
 
 export type EventCorrectionCreate = {
   field_name: string;
-  corrected_value?: string | null;
+  corrected_value: string | null;
 };
 
 export type CaseCreate = {
@@ -363,6 +363,18 @@ export const api = {
       {
         method: "PATCH",
         body: JSON.stringify(data),
+      }
+    ),
+
+  correctEventBatch: (
+    eventId: number,
+    corrections: EventCorrectionCreate[]
+  ) =>
+    request<ApiEventCorrection[]>(
+      `/events/${eventId}/corrections`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ corrections }),
       }
     ),
 

@@ -1,11 +1,18 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class EventCorrectionCreate(BaseModel):
     field_name: str
-    corrected_value: str | None = None
+    corrected_value: str | None
+
+
+class EventCorrectionBatchCreate(BaseModel):
+    corrections: list[EventCorrectionCreate] = Field(
+        min_length=1,
+        max_length=3,
+    )
 
 
 class EventCorrectionResponse(BaseModel):

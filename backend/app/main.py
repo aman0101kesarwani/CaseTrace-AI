@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -6,6 +8,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database.connection import Base, engine
 from app import models  # noqa: F401
+from app.services.event_graph_worker import (
+    run_event_graph_worker,
+)
 
 from app.routers import (
     health,
@@ -27,9 +32,26 @@ Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
 Base.metadata.create_all(bind=engine)
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    stop_event = asyncio.Event()
+
+    worker_task = asyncio.create_task(
+        run_event_graph_worker(stop_event)
+    )
+
+    try:
+        yield
+
+    finally:
+        stop_event.set()
+        await worker_task
+
+
 app = FastAPI(
     title=settings.app_name,
-    version="0.1.0"
+    version="0.1.0",
+    lifespan=lifespan,
 )
 
 
