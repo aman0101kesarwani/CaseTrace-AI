@@ -36,6 +36,8 @@ import {
 } from "@/services/api";
 import { KnowledgeGraph } from "@/components/knowledge-graph/KnowledgeGraph";
 
+import { ExtractedDates } from "@/components/extracted-dates/ExtractedDates";
+
 export const CaseWorkspace = () => {
   const { id } = useParams();
   const caseId = Number(id);
@@ -1252,6 +1254,12 @@ export const CaseWorkspace = () => {
           </Button>
         </DialogContent>
       </Dialog>
+
+      <ExtractedDates
+        key={caseId}
+        caseId={caseId}
+        documents={documents}
+      />
 
       {/* Case Documents */}
       <Card>

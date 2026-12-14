@@ -24,7 +24,7 @@ from app.routers import (
     event_corrections,
 )
 from app.routers.search import router as search_router
-from app.routers import rag, claims, contradictions, dates, events, graph
+from app.routers import rag, claims, contradictions, dates, events, graph, date_corrections
 
 
 Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
@@ -109,6 +109,8 @@ app.include_router(event_corrections.router)
 app.include_router(contradictions.router)
 
 app.include_router(dates.router)
+
+app.include_router(date_corrections.router)
 
 app.include_router(events.router)
 

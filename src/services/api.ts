@@ -317,6 +317,32 @@ export type ApiDocument = {
   created_at: string;
 };
 
+export type ApiExtractedDate = {
+  id: number;
+  case_id: number;
+  document_id: number;
+  page_id: number;
+  page_number: number;
+  original_text: string;
+  normalized_date: string;
+  confidence: number | null;
+};
+
+export type DateCorrectionCreate = {
+  field_name: "normalized_date";
+  corrected_value: string;
+};
+
+export type ApiDateCorrection = {
+  id: number;
+  extracted_date_id: number;
+  corrected_by: number | null;
+  field_name: string;
+  original_value: string;
+  corrected_value: string;
+  corrected_at: string;
+};
+
 export type ApiEvent = {
   id: number;
   case_id: number;
@@ -577,6 +603,23 @@ export const api = {
 
   documents: (caseId: number) =>
     request<ApiDocument[]>(`/cases/${caseId}/documents`),
+
+  dates: (caseId: number) =>
+    request<ApiExtractedDate[]>(
+      `/cases/${caseId}/dates`
+    ),
+
+  correctDate: (
+    dateId: number,
+    data: DateCorrectionCreate
+  ) =>
+    request<ApiDateCorrection>(
+      `/dates/${dateId}/correction`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }
+    ),
 
   events: (caseId: number) =>
     request<ApiEvent[]>(`/cases/${caseId}/events`),
