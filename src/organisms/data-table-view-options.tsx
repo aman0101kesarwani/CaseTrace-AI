@@ -12,9 +12,9 @@ import { MixerHorizontalIcon } from "@radix-ui/react-icons";
 import { FileUp, MonitorDown, UserRoundPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ImportFileModal } from "./import-file-modal";
-import { TABLE_TYPE } from "@/enums";
+import { TABLE_TYPE, USER_ROLE } from "@/enums";
+import { useAppSelector } from "@/store/store";
 import { AddUserModal } from "./add-user-modal";
-import { LogoutAvatar } from "@/molecules/logout-avatar";
 
 interface DataTableViewOptionsProps<TData> {
   table: Table<TData>;
@@ -25,6 +25,10 @@ export function DataTableViewOptions<TData>({
   table,
   type,
 }: DataTableViewOptionsProps<TData>) {
+  const isAdmin = useAppSelector(
+    (state) => state.usersState.loggedInUser?.role === USER_ROLE.ADMIN
+  );
+
   const [open, setOpen] = useState<boolean>(false);
   const [openAddUser, setAddUserOpen] = useState<boolean>(false);
 
@@ -39,7 +43,11 @@ export function DataTableViewOptions<TData>({
   }, []);
 
   const handleFileImportModal = () => setOpen(!open);
-  const handleAddUserModal = () => setAddUserOpen(!openAddUser);
+  const handleAddUserModal = () => {
+    if (isAdmin) {
+      setAddUserOpen(!openAddUser);
+    }
+  };
 
   return (
     <>
@@ -64,7 +72,7 @@ export function DataTableViewOptions<TData>({
               <MonitorDown className="mr-2 h-4 w-4" /> Export File
             </Button>
           </>
-        ) : (
+        ) : isAdmin ? (
           <Button
             type="button"
             size={"sm"}
@@ -73,7 +81,7 @@ export function DataTableViewOptions<TData>({
           >
             <UserRoundPlus className="mr-2 h-4 w-4" /> Add User
           </Button>
-        )}
+        ) : null}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -111,13 +119,14 @@ export function DataTableViewOptions<TData>({
               })}
           </DropdownMenuContent>
         </DropdownMenu>
-        <LogoutAvatar />
       </div>
       <ImportFileModal isOpen={open} onClose={() => setOpen(!open)} />
-      <AddUserModal
-        isOpen={openAddUser}
-        onClose={() => setAddUserOpen(!openAddUser)}
-      />
+      {isAdmin && (
+        <AddUserModal
+          isOpen={openAddUser}
+          onClose={() => setAddUserOpen(false)}
+        />
+      )}
     </>
   );
 }

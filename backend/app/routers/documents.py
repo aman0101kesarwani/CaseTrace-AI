@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database.connection import get_db
+from app.authorization import get_authorized_case
 from app.models import Case, Document, DocumentPage, DocumentChunk
 from app.schemas.document import DocumentPageResponse, DocumentResponse
 
@@ -39,6 +40,7 @@ from app.services.embedding_service import generate_embedding
 router = APIRouter(
     prefix="/cases/{case_id}/documents",
     tags=["Documents"],
+    dependencies=[Depends(get_authorized_case)],
 )
 
 

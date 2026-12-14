@@ -4,11 +4,16 @@ from sqlalchemy.orm import Session
 from passlib.context import CryptContext
 
 from app.database.connection import get_db
+from app.authorization import require_admin
 from app.models import User
 from app.schemas.user import UserCreate, UserResponse
 
 
-router = APIRouter(prefix="/users", tags=["Users"])
+router = APIRouter(
+    prefix="/users",
+    tags=["Users"],
+    dependencies=[Depends(require_admin)],
+)
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 

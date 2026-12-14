@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.auth_dependencies import get_current_user
+from app.authorization import is_admin
+from app.models.case import Case
 from app.database.connection import get_db
 from app.database.neo4j import get_neo4j_driver
 from app.models.entity import Entity
@@ -28,7 +30,20 @@ def correct_entity(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    entity = db.query(Entity).filter(Entity.id == entity_id).first()
+    query = db.query(Entity).filter(
+        Entity.id == entity_id
+    )
+
+    if not is_admin(current_user):
+        query = query.filter(
+            Entity.case_id.in_(
+                db.query(Case.id)
+                .filter(Case.owner_id == current_user.id)
+                .statement
+            )
+        )
+
+    entity = query.first()
 
     if entity is None:
         raise HTTPException(

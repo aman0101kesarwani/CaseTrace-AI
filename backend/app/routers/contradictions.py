@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth_dependencies import get_current_user
+from app.authorization import require_case_access
 from app.database.connection import get_db
-from app.models import Case, Contradiction
+from app.models import Contradiction
 from app.schemas.document import ContradictionResponse
 from app.services.contradiction_detection import detect_contradiction
 
@@ -30,6 +31,12 @@ def detect_case_contradiction(
     and the NVIDIA LLM.
     """
 
+    require_case_access(
+        case_id,
+        db,
+        current_user,
+    )
+
     return detect_contradiction(
         db=db,
         claim_a=claim_a,
@@ -47,13 +54,11 @@ def list_case_contradictions(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    case = db.get(Case, case_id)
-
-    if not case:
-        raise HTTPException(
-            status_code=404,
-            detail="Case not found",
-        )
+    require_case_access(
+        case_id,
+        db,
+        current_user,
+    )
 
     contradictions = db.scalars(
         select(Contradiction)

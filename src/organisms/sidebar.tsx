@@ -5,9 +5,16 @@ import { NavBar } from "../molecules";
 import { Button } from "../atoms/button";
 import { useNavigate } from "react-router-dom";
 import { CASES, ROOT, USERS } from "@/router";
+import { USER_ROLE } from "@/enums";
+import { useAppSelector } from "@/store/store";
 
 export const SideNavBar = () => {
   const navigate = useNavigate();
+
+  const isAdmin = useAppSelector(
+    (state) =>
+      state.usersState.loggedInUser?.role === USER_ROLE.ADMIN
+  );
   const [isCollapsed, setIsCollapsed] = useState(true);
   const toggleSidebar = () => setIsCollapsed(!isCollapsed);
 
@@ -16,7 +23,11 @@ export const SideNavBar = () => {
 
   const navigateToHome = () => navigate(ROOT);
   const navigateToCases = () => navigate(CASES);
-  const navigateToUsers = () => navigate(USERS);
+  const navigateToUsers = () => {
+    if (isAdmin) {
+      navigate(USERS);
+    }
+  };
 
   return (
     <div className={`relative px-3 pb-10 pt-24 ${!isCollapsed && "min-w-64"}`}>
@@ -48,13 +59,17 @@ export const SideNavBar = () => {
             variant: "ghost",
             onclick: navigateToCases,
           },
-          {
-            title: "Users",
-            href: "#",
-            icon: UsersRound,
-            variant: "ghost",
-            onclick: navigateToUsers,
-          },
+          ...(isAdmin
+            ? [
+                {
+                  title: "Users",
+                  href: "#",
+                  icon: UsersRound,
+                  variant: "ghost" as const,
+                  onclick: navigateToUsers,
+                },
+              ]
+            : []),
         ]}
       />
     </div>

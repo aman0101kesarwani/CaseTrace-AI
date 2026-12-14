@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.auth_dependencies import get_current_user
+from app.authorization import require_claim_access
 from app.database.connection import get_db
-from app.models.claim import Claim
 from app.models.human_claim_review import HumanClaimReview
 from app.schemas.human_claim_review import (
     HumanClaimReviewCreate,
@@ -27,13 +27,11 @@ def create_claim_review(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    claim = db.query(Claim).filter(Claim.id == claim_id).first()
-
-    if claim is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Claim not found",
-        )
+    require_claim_access(
+        claim_id,
+        db,
+        current_user,
+    )
 
     human_review = HumanClaimReview(
         claim_id=claim_id,

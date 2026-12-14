@@ -1,32 +1,178 @@
+import {
+  endSession,
+  SESSION_TOKEN_KEY,
+} from "@/services/session";
+
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api";
+  import.meta.env.VITE_API_BASE_URL ||
+  "http://localhost:8000/api";
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+type ValidationIssue = {
+  loc?: unknown[];
+  msg?: string;
+};
+
+function parseErrorDetail(body: string): string | null {
+  try {
+    const parsed = JSON.parse(body);
+    const detail = parsed?.detail;
+
+    if (typeof detail === "string") {
+      return detail;
+    }
+
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((issue: ValidationIssue) => {
+          if (!issue || typeof issue.msg !== "string") {
+            return "";
+          }
+
+          const field = Array.isArray(issue.loc)
+            ? issue.loc
+                .filter((part) => part !== "body")
+                .join(".")
+            : "";
+
+          return field
+            ? `${field}: ${issue.msg}`
+            : issue.msg;
+        })
+        .filter(Boolean);
+
+      return messages.length
+        ? messages.join("; ")
+        : null;
+    }
+  } catch {
+    // Do not display arbitrary HTML or raw server output.
+  }
+
+  return null;
+}
 
 async function request<T>(
   path: string,
-  options?: RequestInit
+  options?: RequestInit,
+  authenticated = true
 ): Promise<T> {
-  const token = localStorage.getItem("caseflow_access_token");
+  const token = authenticated
+    ? localStorage.getItem(SESSION_TOKEN_KEY)
+    : null;
+
+  if (authenticated && !token) {
+    endSession();
+
+    throw new ApiError(
+      401,
+      "Please sign in to continue."
+    );
+  }
 
   const headers = new Headers(options?.headers);
 
-  if (!headers.has("Content-Type")) {
+  if (options?.body instanceof FormData) {
+    headers.delete("Content-Type");
+  } else if (
+    options?.body != null &&
+    !headers.has("Content-Type")
+  ) {
     headers.set("Content-Type", "application/json");
   }
+
+  headers.delete("Authorization");
 
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  let response: Response;
+
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.name === "AbortError"
+    ) {
+      throw error;
+    }
+
+    throw new ApiError(
+      0,
+      "Unable to connect to the server. Please try again."
+    );
+  }
+
+  // Ignore responses belonging to a previous account.
+  if (
+    authenticated &&
+    localStorage.getItem(SESSION_TOKEN_KEY) !== token
+  ) {
+    throw new ApiError(
+      401,
+      "The authentication session has changed."
+    );
+  }
 
   if (!response.ok) {
-    const body = await response.text();
+    if (response.status === 401) {
+      if (
+        authenticated &&
+        localStorage.getItem(SESSION_TOKEN_KEY) === token
+      ) {
+        endSession();
+      }
 
-    throw new Error(
-      body || `Request failed with ${response.status}`
+      throw new ApiError(
+        401,
+        authenticated
+          ? "Your session has expired or is invalid. Please sign in again."
+          : "Invalid email or password."
+      );
+    }
+
+    if (response.status === 403) {
+      throw new ApiError(
+        403,
+        "You do not have permission to perform this action."
+      );
+    }
+
+    if (response.status === 404) {
+      throw new ApiError(
+        404,
+        "The requested resource was not found or is unavailable."
+      );
+    }
+
+    if (response.status >= 500) {
+      throw new ApiError(
+        response.status,
+        "A server error occurred. Please try again later."
+      );
+    }
+
+    const body = await response.text();
+    const detail = parseErrorDetail(body);
+
+    throw new ApiError(
+      response.status,
+      detail ||
+        `Request failed (${response.status}). Please check your input.`
     );
   }
 
@@ -34,8 +180,25 @@ async function request<T>(
     return undefined as T;
   }
 
-  return response.json();
+  const result = await response.json();
+
+  if (
+    authenticated &&
+    localStorage.getItem(SESSION_TOKEN_KEY) !== token
+  ) {
+    throw new ApiError(
+      401,
+      "The authentication session has changed."
+    );
+  }
+
+  return result as T;
 }
+
+export type LoginResponse = {
+  access_token: string;
+  token_type: string;
+};
 
 export type ApiCase = {
   id: number;
@@ -124,7 +287,7 @@ export type UserCreate = {
   name: string;
   email: string;
   password: string;
-  role?: string;
+  role?: "ADMIN" | "USER";
   company?: string;
 };
 
@@ -298,8 +461,22 @@ export type ApiGraph = {
 };
 
 export const api = {
+  login: (email: string, password: string) =>
+    request<LoginResponse>(
+      "/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      },
+      false
+    ),
+
   health: () =>
-    request<{ status: string; service: string }>("/health"),
+    request<{ status: string; service: string }>(
+      "/health",
+      undefined,
+      false
+    ),
 
   dashboardStats: () =>
     request<{
@@ -309,6 +486,9 @@ export const api = {
       total_users: number;
       cases_count_by_type: Record<string, number>;
     }>("/dashboard/stats"),
+
+  listUsers: (signal?: AbortSignal) =>
+    request<ApiUser[]>("/users", { signal }),
 
   createUser: (data: UserCreate) =>
     request<ApiUser>("/users", {
@@ -455,32 +635,12 @@ export const api = {
       form.append("document_type", documentType);
     }
 
-    const token = localStorage.getItem(
-      "caseflow_access_token"
-    );
-
-    const headers: Record<string, string> = {};
-
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-
-    const response = await fetch(
-      `${API_BASE_URL}/cases/${caseId}/documents`,
+    return request<ApiDocument>(
+      `/cases/${caseId}/documents`,
       {
         method: "POST",
-        headers,
         body: form,
       }
     );
-
-    if (!response.ok) {
-      throw new Error(
-        (await response.text()) ||
-        `Upload failed (${response.status})`
-      );
-    }
-
-    return response.json() as Promise<ApiDocument>;
   },
 };

@@ -1,52 +1,35 @@
 import { useDispatch, TypedUseSelectorHook, useSelector } from "react-redux";
 import { combineReducers, configureStore } from "@reduxjs/toolkit";
-import storage from "redux-persist/lib/storage";
-import {
-  persistStore,
-  persistReducer,
-  FLUSH,
-  REHYDRATE,
-  PAUSE,
-  PERSIST,
-  PURGE,
-  REGISTER,
-} from "redux-persist";
+
 import rootReducer from "./root-slice";
 import caseReducer from "./case-slice";
-import userReducer from "./user-slice";
+import userReducer, { setLoggedInUser } from "./user-slice";
+import { clearSession, getSession } from "@/services/session";
 
-// Create a persist configuration for the reducers you want to persist
-const persistConfig = {
-  key: "root",
-  storage,
-  whitelist: ["rootReducer", "caseState", "usersState"],
-};
-
-// Combine your reducers
 const combinedReducers = combineReducers({
   rootState: rootReducer,
   caseState: caseReducer,
   usersState: userReducer,
 });
 
-// Wrap the combined reducers with persistReducer
-const persistedReducer = persistReducer(persistConfig, combinedReducers);
-
 export const store = configureStore({
-  reducer: persistedReducer,
-  middleware: (getDefaultMiddleware) =>
-    getDefaultMiddleware({
-      serializableCheck: {
-        ignoredActions: [FLUSH, REHYDRATE, PAUSE, PERSIST, PURGE, REGISTER],
-      },
-    }),
-  devTools: true,
+  reducer: combinedReducers,
+  devTools: import.meta.env.DEV,
 });
 
-// Create the persistor instance
-export const persistor = persistStore(store);
+// Remove cached data left by the previous persistence implementation.
+localStorage.removeItem("persist:root");
+
+const session = getSession();
+
+if (session) {
+  store.dispatch(setLoggedInUser(session.user));
+} else {
+  clearSession();
+}
 
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;
+
 export const useAppDispatch = () => useDispatch<AppDispatch>();
 export const useAppSelector: TypedUseSelectorHook<RootState> = useSelector;

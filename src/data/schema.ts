@@ -11,6 +11,7 @@ export const taskSchema = z.object({
 });
 
 const courtCaseSchema = z.object({
+  Title: z.string().optional(),
   id: z.string(), // Firestore document ID (assumed to be a string)
   NextDate: z.string(),
   CourtHouse: z.string(),

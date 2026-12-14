@@ -2,15 +2,12 @@
 
 import { ColumnDef } from "@tanstack/react-table";
 
-import { labels } from "../data/data";
-import { Task } from "../data/schema";
+import type { User } from "@/types";
 import { DataTableColumnHeader } from "./data-table-column-header";
 import { Checkbox } from "@/atoms/checkbox";
-import { Badge } from "@/atoms/badge";
 import { formatId } from "@/utils";
-import { DataTableRowActions } from "./data-table-row-actions";
 
-export const userColumns: ColumnDef<Task>[] = [
+export const userColumns: ColumnDef<User>[] = [
   {
     id: "select",
     header: ({ table }) => (
@@ -52,11 +49,8 @@ export const userColumns: ColumnDef<Task>[] = [
       <DataTableColumnHeader column={column} title="Name" />
     ),
     cell: ({ row }) => {
-      const label = labels.find((label) => label.value === row.original.label);
-
       return (
         <div className="flex space-x-2">
-          {label && <Badge variant="outline">{label.label}</Badge>}
           <span className="max-w-[500px] truncate font-medium">
             {row.getValue("name")}
           </span>
@@ -92,9 +86,5 @@ export const userColumns: ColumnDef<Task>[] = [
     cell: ({ row }) => <div className="w-[40px]">{row.getValue("role")}</div>,
     enableSorting: true,
     enableHiding: true,
-  },
-  {
-    id: "actions",
-    cell: ({ row }) => <DataTableRowActions row={row} key={row.id} />,
   },
 ];

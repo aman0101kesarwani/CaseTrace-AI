@@ -1,7 +1,11 @@
-﻿from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.auth_dependencies import get_current_user
+from app.authorization import (
+    require_case_access,
+    require_claim_access,
+)
 from app.database.connection import get_db
 from app.models.claim import Claim
 from app.models.document import Document, DocumentPage
@@ -37,6 +41,12 @@ def verify_case_claim(
     chunks and the NVIDIA LLM.
     """
 
+    require_case_access(
+        case_id,
+        db,
+        current_user,
+    )
+
     return verify_claim(
         db=db,
         claim_text=claim,
@@ -54,6 +64,12 @@ def list_case_claims(
     """
     Return all persisted claims for the specified case.
     """
+
+    require_case_access(
+        case_id,
+        db,
+        current_user,
+    )
 
     claims = (
         db.query(Claim)
@@ -89,13 +105,11 @@ def list_claim_evidence(
     page, chunk, and source passage information.
     """
 
-    claim = db.query(Claim).filter(Claim.id == claim_id).first()
-
-    if claim is None:
-        return {
-            "claim_id": claim_id,
-            "evidence": [],
-        }
+    claim = require_claim_access(
+        claim_id,
+        db,
+        current_user,
+    )
 
     evidence_rows = (
         db.query(Evidence, DocumentChunk, DocumentPage, Document)
@@ -111,7 +125,11 @@ def list_claim_evidence(
             Document,
             DocumentChunk.document_id == Document.id,
         )
-        .filter(Evidence.claim_id == claim_id)
+        .filter(
+            Evidence.claim_id == claim_id,
+            Document.case_id == claim.case_id,
+            DocumentPage.document_id == Document.id,
+        )
         .order_by(Evidence.relevance_score.desc(), Evidence.id.asc())
         .all()
     )
@@ -147,6 +165,12 @@ def get_claim_review(
     """
     Return the latest human review for a claim.
     """
+
+    require_claim_access(
+        claim_id,
+        db,
+        current_user,
+    )
 
     review = (
         db.query(HumanClaimReview)

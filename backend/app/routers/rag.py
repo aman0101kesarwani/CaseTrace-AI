@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.auth_dependencies import get_current_user
+from app.authorization import require_case_access
 from app.database.connection import get_db
 from app.services.rag_service import generate_rag_answer
 
@@ -26,6 +27,12 @@ def ask_case_question(
     The answer is generated from semantically retrieved
     document chunks belonging to the specified case.
     """
+
+    require_case_access(
+        case_id,
+        db,
+        current_user,
+    )
 
     return generate_rag_answer(
         db=db,

@@ -25,12 +25,12 @@ import {
 } from "@/atoms/dropdown-menu";
 
 import { MODAL_TYPE, USER_ROLE } from "@/enums";
-import { companies } from "@/data/data";
-import { formatName } from "@/utils";
 import { InitialUserState } from "@/types";
 import { toast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 import { api } from "@/services/api";
+import { useAppDispatch, useAppSelector } from "@/store/store";
+import { fetchUsersData } from "@/store/user-slice";
 
 type IProps = {
   isOpen: boolean;
@@ -45,18 +45,26 @@ export const AddUserModal = ({
   type,
   onClose,
 }: IProps) => {
+  const isAdmin = useAppSelector(
+    (state) => state.usersState.loggedInUser?.role === USER_ROLE.ADMIN
+  );
+
   const initialState: InitialUserState & {
     password: string;
   } = {
     id: "",
     name: "",
     email: "",
-    role: USER_ROLE.IDLE,
-    company: companies[0],
+    role: USER_ROLE.USER,
+    company: "",
     password: "",
   };
 
+  const dispatch = useAppDispatch();
+
   const [formData, setFormData] = React.useState(initialState);
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const submittingRef = React.useRef(false);
 
   useEffect(() => {
     if (data) {
@@ -83,31 +91,49 @@ export const AddUserModal = ({
   };
 
   const handleRoleChange = (role: string) => {
+    if (role !== USER_ROLE.ADMIN && role !== USER_ROLE.USER) {
+      return;
+    }
+
     setFormData({
       ...formData,
       role,
     });
   };
 
-  const handleCompanyChange = (company: string) => {
-    setFormData({
-      ...formData,
-      company,
-    });
-  };
-
   const handleSubmit = async () => {
+    if (!isAdmin || submittingRef.current) {
+      return;
+    }
+
+    const role = formData.role;
+
+    if (role !== USER_ROLE.ADMIN && role !== USER_ROLE.USER) {
+      toast({
+        variant: "destructive",
+        title: "Invalid user role.",
+      });
+      return;
+    }
+
+    submittingRef.current = true;
+    setIsSubmitting(true);
+
     try {
       await api.createUser({
         name: formData.name,
         email: formData.email,
         password: formData.password,
-        role: formData.role,
-        company: formData.company,
+        role,
+        company: formData.company.trim() || undefined,
       });
 
       onClose();
       setFormData(initialState);
+
+      // Refresh separately so a listing failure cannot
+      // incorrectly report that account creation failed.
+      void dispatch(fetchUsersData());
 
       toast({
         title: "New user added successfully.",
@@ -128,25 +154,30 @@ export const AddUserModal = ({
             : "Something went wrong.",
         duration: 3000,
       });
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
-  const handleUpdate = async () => {
-    /*
-     * User update API will be added in a later step.
-     * For now, prevent the old Firebase update operation.
-     */
-    console.log("User update will be migrated to FastAPI next.");
-  };
+  if (!isAdmin || type === MODAL_TYPE.EDIT) {
+    return null;
+  }
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open && !submittingRef.current) {
+          onClose();
+          setFormData(initialState);
+        }
+      }}
+    >
       <DialogContent className="sm:max-w-md xl:max-w-fit">
         <DialogHeader>
           <DialogTitle>
-            {type === MODAL_TYPE.EDIT
-              ? "Edit User"
-              : "Add User"}
+            Add User
           </DialogTitle>
 
           <DialogDescription>
@@ -168,7 +199,7 @@ export const AddUserModal = ({
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline">
-                  User Role
+                  {formData.role}
                 </Button>
               </DropdownMenuTrigger>
 
@@ -183,10 +214,6 @@ export const AddUserModal = ({
                   value={formData.role}
                   onValueChange={handleRoleChange}
                 >
-                  <DropdownMenuRadioItem value={USER_ROLE.IDLE}>
-                    {USER_ROLE.IDLE}
-                  </DropdownMenuRadioItem>
-
                   <DropdownMenuRadioItem value={USER_ROLE.USER}>
                     {USER_ROLE.USER}
                   </DropdownMenuRadioItem>
@@ -208,75 +235,50 @@ export const AddUserModal = ({
               onChange={handleInputChange}
             />
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline">
-                  Company
-                </Button>
-              </DropdownMenuTrigger>
-
-              <DropdownMenuContent className="w-56">
-                <DropdownMenuLabel>
-                  User company
-                </DropdownMenuLabel>
-
-                <DropdownMenuSeparator />
-
-                <DropdownMenuRadioGroup
-                  value={formData.company}
-                  onValueChange={handleCompanyChange}
-                >
-                  {companies.map((company, index) => (
-                    <DropdownMenuRadioItem
-                      key={index}
-                      value={company}
-                    >
-                      {formatName(company)}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <Input
+              placeholder="Company / Organization (optional)"
+              aria-label="Company or organization"
+              name="company"
+              type="text"
+              value={formData.company}
+              onChange={handleInputChange}
+              maxLength={255}
+              disabled={isSubmitting}
+            />
           </div>
 
-          {type !== MODAL_TYPE.EDIT && (
-            <Input
-              placeholder="Password"
-              name="password"
-              type="password"
-              value={formData.password}
-              onChange={handleInputChange}
-              autoComplete="new-password"
-            />
-          )}
+          <Input
+            placeholder="Password"
+            name="password"
+            type="password"
+            value={formData.password}
+            onChange={handleInputChange}
+            autoComplete="new-password"
+          />
         </div>
 
         <DialogFooter className="sm:justify-start">
-          {type === MODAL_TYPE.EDIT ? (
-            <Button
-              type="button"
-              variant="default"
-              className="ml-auto bg-blue-800 hover:bg-blue-700"
-              onClick={handleUpdate}
-            >
-              Update
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="default"
-              className="ml-auto bg-blue-800 hover:bg-blue-700"
-              onClick={handleSubmit}
-            >
-              Add
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="default"
+            className="ml-auto bg-blue-800 hover:bg-blue-700"
+            onClick={handleSubmit}
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? "Adding..." : "Add"}
+          </Button>
 
           <DialogClose asChild>
             <Button
               type="button"
               variant="secondary"
-              onClick={onClose}
+              disabled={isSubmitting}
+              onClick={() => {
+                if (!submittingRef.current) {
+                  onClose();
+                  setFormData(initialState);
+                }
+              }}
             >
               Close
             </Button>

@@ -6,6 +6,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth_dependencies import get_current_user
+from app.authorization import is_admin
+from app.models.case import Case
 from app.database.connection import get_db
 from app.services.event_graph_sync import (
     enqueue_event_graph_sync,
@@ -112,12 +114,20 @@ def apply_event_corrections(
     db: Session,
     current_user,
 ):
-    event = (
-        db.query(Event)
-        .filter(Event.id == event_id)
-        .with_for_update()
-        .first()
+    query = db.query(Event).filter(
+        Event.id == event_id
     )
+
+    if not is_admin(current_user):
+        query = query.filter(
+            Event.case_id.in_(
+                db.query(Case.id)
+                .filter(Case.owner_id == current_user.id)
+                .statement
+            )
+        )
+
+    event = query.with_for_update().first()
 
     if event is None:
         raise HTTPException(

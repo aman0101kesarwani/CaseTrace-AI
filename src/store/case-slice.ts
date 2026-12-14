@@ -2,9 +2,10 @@ import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import { CourtCaseWithId, InitialCaseState } from "../types";
 import { api, ApiCase } from "@/services/api";
 
-function toLegacyCase(c: ApiCase): CourtCaseWithId {
+export function toLegacyCase(c: ApiCase): CourtCaseWithId {
   return {
     id: String(c.id),
+    Title: c.title || `Case ${c.id}`,
     Nature: c.case_type || "",
     label: c.status || "ACTIVE",
     CompanyName: "",
@@ -37,7 +38,14 @@ export const fetchCasesData = createAsyncThunk(
   }
 );
 
-const initialState: InitialCaseState = {
+type CaseRequestState = InitialCaseState & {
+  activeRequestId: string | null;
+  hasLoadedCases: boolean;
+};
+
+const initialState: CaseRequestState = {
+  activeRequestId: null,
+  hasLoadedCases: false,
   cases: [],
   selectedCase: null,
   isCasesDataLoading: false,
@@ -50,22 +58,53 @@ const caseSlice = createSlice({
   reducers: {
     setCases: (state, { payload }) => { state.cases = payload; },
     setSelectedCase: (state, { payload }) => { state.selectedCase = payload; },
-    clearCases: (state) => { state.cases = []; },
+    clearCases: (state) => {
+      state.cases = [];
+      state.selectedCase = null;
+      state.activeRequestId = null;
+      state.hasLoadedCases = false;
+      state.isCasesDataLoading = false;
+      state.isCasesDataError = null;
+    },
     clearSelectedCase: (state) => { state.selectedCase = null; },
   },
   extraReducers: (builder) => {
     builder
-      .addCase(fetchCasesData.pending, (state) => {
+      .addCase(fetchCasesData.pending, (state, action) => {
+        state.activeRequestId = action.meta.requestId;
         state.isCasesDataLoading = true;
         state.isCasesDataError = null;
       })
-      .addCase(fetchCasesData.fulfilled, (state, { payload }) => {
+      .addCase(fetchCasesData.fulfilled, (state, action) => {
+        if (state.activeRequestId !== action.meta.requestId) {
+          return;
+        }
+
+        state.activeRequestId = null;
         state.isCasesDataLoading = false;
-        state.cases = payload;
+        state.isCasesDataError = null;
+        state.hasLoadedCases = true;
+        state.cases = action.payload;
       })
-      .addCase(fetchCasesData.rejected, (state, { payload }) => {
+      .addCase(fetchCasesData.rejected, (state, action) => {
+        if (state.activeRequestId !== action.meta.requestId) {
+          return;
+        }
+
+        state.activeRequestId = null;
         state.isCasesDataLoading = false;
-        state.isCasesDataError = payload as string;
+
+        if (action.meta.aborted) {
+          return;
+        }
+
+        state.cases = [];
+        state.selectedCase = null;
+        state.hasLoadedCases = false;
+        state.isCasesDataError =
+          typeof action.payload === "string"
+            ? action.payload
+            : action.error.message || "Failed to load cases";
       });
   },
 });

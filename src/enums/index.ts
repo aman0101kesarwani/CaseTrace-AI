@@ -4,10 +4,8 @@ export enum TABLE_TYPE {
 }
 
 export enum USER_ROLE {
-  SUPER_ADMIN = "super",
-  ADMIN = "admin",
-  USER = "user",
-  IDLE = "idle",
+  ADMIN = "ADMIN",
+  USER = "USER",
 }
 
 export enum MODAL_TYPE {

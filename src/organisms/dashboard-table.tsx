@@ -17,7 +17,9 @@ import {
 } from "@/atoms/table";
 import { RootState, useAppSelector } from "@/store/store";
 import { CourtCaseWithId } from "@/types";
-import { CaretSortIcon, ChevronDownIcon } from "@radix-ui/react-icons";
+import { ChevronDownIcon } from "@radix-ui/react-icons";
+import { Link } from "react-router-dom";
+import { Badge } from "@/atoms/badge";
 import {
   ColumnDef,
   ColumnFiltersState,
@@ -59,59 +61,59 @@ export const dashboardColumns: ColumnDef<CourtCaseWithId>[] = [
     accessorKey: "CaseNumber",
     header: "Case Number",
     cell: ({ row }) => (
-      <div className="capitalize">{row.getValue("CaseNumber")}</div>
+      <Link
+        to={`/cases/${row.original.id}`}
+        className="font-medium text-blue-700 hover:underline"
+      >
+        {row.original.CaseNumber}
+      </Link>
     ),
+    enableHiding: false,
   },
   {
-    accessorKey: "FacilityNumber",
-    header: "Facility Number",
+    accessorKey: "Title",
+    header: "Case Title",
     cell: ({ row }) => (
-      <div className="capitalize">{row.getValue("FacilityNumber")}</div>
-    ),
-  },
-  {
-    accessorKey: "CompanyName",
-    header: "Company",
-    cell: ({ row }) => (
-      <div className="capitalize">{row.getValue("CompanyName")}</div>
+      <span>
+        {row.original.Title || row.original.CaseNumber}
+      </span>
     ),
   },
   {
     accessorKey: "Nature",
-    header: "Nature",
-    cell: ({ row }) => (
-      <div className="capitalize">{row.getValue("Nature")}</div>
-    ),
+    header: "Case Type",
+    cell: ({ row }) => {
+      const value = row.original.Nature?.trim();
+      return value && value.toUpperCase() !== "N/A"
+        ? value
+        : "Unclassified";
+    },
   },
   {
     accessorKey: "CourtHouse",
-    header: "Court",
-    cell: ({ row }) => (
-      <div className="capitalize">{row.getValue("CourtHouse")}</div>
-    ),
-  },
-  {
-    accessorKey: "NextDate",
-    header: ({ column }) => {
-      return (
-        <Button
-          variant="ghost"
-          onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-        >
-          Next Date
-          <CaretSortIcon className="ml-2 h-4 w-4" />
-        </Button>
-      );
+    header: "Jurisdiction",
+    cell: ({ row }) => {
+      const value = row.original.CourtHouse?.trim();
+      return value && value.toUpperCase() !== "N/A"
+        ? value
+        : "Not specified";
     },
+  },
+  {
+    accessorKey: "label",
+    header: "Status",
     cell: ({ row }) => (
-      <div className="lowercase">{row.getValue("NextDate")}</div>
+      <Badge variant="outline">
+        {row.original.label || "UNKNOWN"}
+      </Badge>
     ),
   },
   {
-    accessorKey: "NextStep",
-    header: "Next Step",
+    accessorKey: "FiledOn",
+    header: "Created On",
+    enableSorting: false,
     cell: ({ row }) => (
-      <div className="capitalize">{row.getValue("NextStep")}</div>
+      <span>{row.original.FiledOn || "-"}</span>
     ),
   },
 ];
@@ -149,7 +151,7 @@ export const DashboardTable = () => {
 
   return (
     <div className="w-full">
-      <p className="text-start font-semibold">Recently added Ongoing cases</p>
+      <p className="text-start font-semibold">Recent active and ongoing cases</p>
       <div className="flex items-center py-4">
         <Input
           placeholder="Search by case number..."
@@ -228,7 +230,7 @@ export const DashboardTable = () => {
             ) : (
               <TableRow>
                 <TableCell
-                  colSpan={dashboardColumns.length}
+                  colSpan={table.getVisibleLeafColumns().length}
                   className="h-24 text-center"
                 >
                   No results.

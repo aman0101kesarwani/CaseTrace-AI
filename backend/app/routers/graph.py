@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.auth_dependencies import get_current_user
+from app.authorization import require_case_access
 from app.database.connection import get_db
 from app.database.neo4j import get_neo4j_driver
 
@@ -16,6 +17,7 @@ router = APIRouter(
 def get_case_graph(
     case_id: int,
     db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
 ):
     """
     Return the Neo4j knowledge graph for a case.
@@ -24,16 +26,11 @@ def get_case_graph(
     from PostgreSQL.
     """
 
-    # Verify that the case exists in PostgreSQL.
-    from app.models import Case
-
-    case = db.get(Case, case_id)
-
-    if not case:
-        raise HTTPException(
-            status_code=404,
-            detail="Case not found",
-        )
+    require_case_access(
+        case_id,
+        db,
+        current_user,
+    )
 
     driver = get_neo4j_driver()
 

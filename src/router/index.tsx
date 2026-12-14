@@ -1,5 +1,6 @@
 import { CaseWorkspace, Cases, DocumentViewer, EntityProfile, Home, Root, SignIn, Users } from "@/pages";
 import { createBrowserRouter } from "react-router-dom";
+import { RequireAdmin } from "./require-admin";
 
 export const ROOT = "/";
 export const SIGN_IN = "/sign-in";
@@ -20,7 +21,14 @@ export const router = createBrowserRouter([
       { path: CASE_WORKSPACE, element: <CaseWorkspace /> },
       { path: DOCUMENT_VIEWER, element: <DocumentViewer /> },
       { path: ENTITY_PROFILE, element: <EntityProfile /> },
-      { path: USERS, element: <Users /> },
+      {
+        path: USERS,
+        element: (
+          <RequireAdmin>
+            <Users />
+          </RequireAdmin>
+        ),
+      },
     ],
   },
 ]);

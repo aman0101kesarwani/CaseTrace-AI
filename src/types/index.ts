@@ -1,4 +1,5 @@
 export type CourtCase = {
+  Title?: string;
   Nature: string;
   label: string;
   CompanyName: string;
@@ -38,12 +39,12 @@ export type CasesCountByLabel = {
 };
 
 export type InitialRootState = {
-  totalCompanies: number;
+  totalDocuments: number;
   totalCases: number;
   totalOngoingCases: number;
   totalUsers: number;
-  totalOngoingCasesData: CourtCaseWithId[] | any;
-  casesCountByLabel: CasesCountByLabel | any;
+  totalOngoingCasesData: CourtCaseWithId[];
+  casesCountByLabel: Record<string, number>;
   isDashboardDataLoading: boolean;
   isDashboardDataError: string | null;
 };

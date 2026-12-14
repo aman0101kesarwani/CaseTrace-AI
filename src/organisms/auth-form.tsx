@@ -5,10 +5,11 @@ import { Input } from "@/atoms/input";
 import { Label } from "@/atoms/label";
 import { cn } from "@/lib/utils";
 import { Spinner } from "@/molecules";
-import { useNavigate } from "react-router-dom";
 
-import { setLoggedInUser } from "@/store/user-slice";
-import { useAppDispatch } from "@/store/store";
+
+import { startSession } from "@/services/session";
+import { api } from "@/services/api";
+
 import { ROOT } from "@/router";
 
 interface UserAuthFormProps
@@ -18,8 +19,8 @@ export function UserAuthForm({
   className,
   ...props
 }: UserAuthFormProps) {
-  const dispatch = useAppDispatch();
-  const navigate = useNavigate();
+
+
 
   const [isLoading, setIsLoading] = React.useState<boolean>(false);
   const [email, setEmail] = React.useState<string>("");
@@ -33,43 +34,10 @@ export function UserAuthForm({
     setError("");
 
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/api/auth/login",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            email,
-            password,
-          }),
-        }
-      );
+      const data = await api.login(email, password);
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.detail || "Login failed");
-      }
-
-      localStorage.setItem("caseflow_access_token", data.access_token);
-
-      const tokenPayload = JSON.parse(
-        atob(data.access_token.split(".")[1])
-      );
-
-      dispatch(
-        setLoggedInUser({
-          id: Number(tokenPayload.sub),
-          name: email,
-          email: tokenPayload.email,
-          role: tokenPayload.role,
-          company: "",
-        })
-      );
-
-      navigate(ROOT);
+      startSession(data.access_token);
+      window.location.replace(ROOT);
     } catch (error) {
       console.error("Login failed:", error);
 

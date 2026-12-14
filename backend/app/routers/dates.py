@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth_dependencies import get_current_user
+from app.authorization import require_case_access
 from app.database.connection import get_db
-from app.models import Case, ExtractedDate
+from app.models import ExtractedDate
 from app.schemas.document import ExtractedDateResponse
 
 
@@ -23,13 +24,11 @@ def list_case_dates(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    case = db.get(Case, case_id)
-
-    if not case:
-        raise HTTPException(
-            status_code=404,
-            detail="Case not found",
-        )
+    require_case_access(
+        case_id,
+        db,
+        current_user,
+    )
 
     dates = db.scalars(
         select(ExtractedDate)
