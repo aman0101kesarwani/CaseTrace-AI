@@ -1,4 +1,4 @@
-﻿from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session
 
 from app.database.neo4j import get_neo4j_driver
 from app.models.entity import Entity
@@ -150,6 +150,8 @@ def sync_documents_to_neo4j(
         db.query(Document)
         .filter(Document.case_id == case_id)
         .order_by(Document.id)
+        .populate_existing()
+        .with_for_update()
         .all()
     )
 

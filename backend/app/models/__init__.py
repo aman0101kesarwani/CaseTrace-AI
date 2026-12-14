@@ -14,3 +14,5 @@ from app.models.entity_correction import EntityCorrection
 from app.models.event_correction import EventCorrection
 from app.models.event_graph_sync import EventGraphSync
 from app.models.date_correction import DateCorrection
+from app.models.document_correction import DocumentCorrection
+from app.models.document_graph_sync import DocumentGraphSync

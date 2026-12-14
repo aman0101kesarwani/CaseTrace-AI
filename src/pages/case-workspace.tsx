@@ -38,6 +38,8 @@ import { KnowledgeGraph } from "@/components/knowledge-graph/KnowledgeGraph";
 
 import { ExtractedDates } from "@/components/extracted-dates/ExtractedDates";
 
+import { DocumentClassification } from "@/components/documents/DocumentClassification";
+
 export const CaseWorkspace = () => {
   const { id } = useParams();
   const caseId = Number(id);
@@ -1320,6 +1322,24 @@ export const CaseWorkspace = () => {
                       <div className="text-xs text-muted-foreground">
                         {doc.processing_status}
                       </div>
+
+                      <DocumentClassification
+                        key={`${caseId}-${doc.id}`}
+                        document={doc}
+                        onCorrected={(documentId, classification) => {
+                          setDocuments((previous) =>
+                            previous.map((item) =>
+                              item.id === documentId &&
+                              item.case_id === caseId
+                                ? {
+                                    ...item,
+                                    document_type: classification,
+                                  }
+                                : item
+                            )
+                          );
+                        }}
+                      />
                     </div>
                   </div>
 

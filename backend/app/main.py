@@ -8,6 +8,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database.connection import Base, engine
 from app import models  # noqa: F401
+from app.services.document_graph_worker import (
+    run_document_graph_worker,
+)
+from app.routers import document_corrections
+
 from app.services.event_graph_worker import (
     run_event_graph_worker,
 )
@@ -40,12 +45,19 @@ async def lifespan(app: FastAPI):
         run_event_graph_worker(stop_event)
     )
 
+    document_worker_task = asyncio.create_task(
+        run_document_graph_worker(stop_event)
+    )
+
     try:
         yield
 
     finally:
         stop_event.set()
-        await worker_task
+        await asyncio.gather(
+            worker_task,
+            document_worker_task,
+        )
 
 
 app = FastAPI(
@@ -111,6 +123,8 @@ app.include_router(contradictions.router)
 app.include_router(dates.router)
 
 app.include_router(date_corrections.router)
+
+app.include_router(document_corrections.router)
 
 app.include_router(events.router)
 
