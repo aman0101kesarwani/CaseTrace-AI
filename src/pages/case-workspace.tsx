@@ -40,6 +40,7 @@ import { ExtractedDates } from "@/components/extracted-dates/ExtractedDates";
 import { DocumentClassification } from "@/components/documents/DocumentClassification";
 
 import { ClaimsEvidence } from "@/components/claims/ClaimsEvidence";
+import { CorrectionHistory } from "@/components/correction-history/CorrectionHistory";
 
 export const CaseWorkspace = () => {
   const { id } = useParams();
@@ -465,6 +466,21 @@ const CaseWorkspaceContent = ({
           </CardContent>
         </Card>
       </div>
+      <div className="flex justify-end">
+        <a
+          href="#case-correction-history"
+          className="text-sm font-medium underline"
+          data-testid="open-correction-history"
+        >
+          View Correction History
+        </a>
+      </div>
+
+      <CorrectionHistory
+        key={`correction-history-${caseId}`}
+        caseId={caseId}
+      />
+
       {/* Case QA */}
       <Card>
         <CardHeader>
@@ -822,7 +838,7 @@ const CaseWorkspaceContent = ({
       </Card>
 
       {/* Knowledge Graph */}
-      <Card>
+      <Card id="case-knowledge-graph" className="scroll-mt-6">
         <CardHeader>
           <CardTitle>
             Knowledge Graph
@@ -846,15 +862,17 @@ const CaseWorkspaceContent = ({
       </Card>
 
       {/* Claims & Evidence */}
-      <ClaimsEvidence
-        key={`claims-${caseId}`}
-        caseId={caseId}
-        claims={claims}
-        onRefresh={refreshClaimsAndGraph}
-      />
+      <div id="case-claims" className="scroll-mt-6">
+        <ClaimsEvidence
+          key={`claims-${caseId}`}
+          caseId={caseId}
+          claims={claims}
+          onRefresh={refreshClaimsAndGraph}
+        />
+      </div>
 
       {/* Case Timeline */}
-      <Card>
+      <Card id="case-timeline" className="scroll-mt-6">
         <CardHeader>
           <CardTitle>
             Case Timeline
@@ -1005,14 +1023,16 @@ const CaseWorkspaceContent = ({
         </DialogContent>
       </Dialog>
 
-      <ExtractedDates
-        key={`dates-${caseId}`}
-        caseId={caseId}
-        documents={documents}
-      />
+      <div id="case-extracted-dates" className="scroll-mt-6">
+        <ExtractedDates
+          key={`dates-${caseId}`}
+          caseId={caseId}
+          documents={documents}
+        />
+      </div>
 
       {/* Case Documents */}
-      <Card>
+      <Card id="case-documents" className="scroll-mt-6">
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>
             Case Documents

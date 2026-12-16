@@ -542,7 +542,85 @@ export type ApiClaimCorrection = {
   corrected_at: string;
 };
 
+export type CorrectionResourceType =
+  | "entity"
+  | "event"
+  | "date"
+  | "document"
+  | "relationship"
+  | "claim";
+
+export type CorrectionHistoryOrder = "asc" | "desc";
+
+export type CorrectionHistoryQuery = {
+  resource_type?: CorrectionResourceType;
+  field_name?: string;
+  page?: number;
+  page_size?: number;
+  order?: CorrectionHistoryOrder;
+};
+
+export type ApiCorrectionHistoryItem = {
+  correction_id: number;
+  case_id: number;
+  resource_type: CorrectionResourceType;
+  resource_id: number;
+  resource_label: string;
+  field_name: string;
+  original_value: string | null;
+  corrected_value: string | null;
+  corrected_by: number | null;
+  actor_name: string | null;
+  corrected_at: string;
+  is_unchanged: boolean;
+  document_id: number | null;
+  page_id: number | null;
+  page_number: number | null;
+  original_revision: number | null;
+  corrected_revision: number | null;
+  previous_status: string | null;
+  previous_confidence: number | null;
+  previous_reason: string | null;
+};
+
+export type ApiCorrectionHistoryResponse = {
+  case_id: number;
+  page: number;
+  page_size: number;
+  total: number;
+  total_pages: number;
+  order: CorrectionHistoryOrder;
+  resource_type: CorrectionResourceType | null;
+  field_name: string | null;
+  items: ApiCorrectionHistoryItem[];
+};
+
 export const api = {
+  correctionHistory: (
+    caseId: number,
+    query: CorrectionHistoryQuery = {},
+    signal?: AbortSignal
+  ) => {
+    const params = new URLSearchParams();
+
+    if (query.resource_type) {
+      params.set("resource_type", query.resource_type);
+    }
+
+    if (query.field_name) {
+      params.set("field_name", query.field_name);
+    }
+
+    params.set("page", String(query.page ?? 1));
+    params.set("page_size", String(query.page_size ?? 20));
+    params.set("order", query.order ?? "desc");
+
+    return request<ApiCorrectionHistoryResponse>(
+      `/cases/${caseId}/corrections?${params.toString()}`,
+      { signal }
+    );
+  },
+
   correctClaim: (
     claimId: number,
     data: ClaimCorrectionCreate

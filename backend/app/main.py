@@ -160,3 +160,7 @@ app.include_router(relationship_corrections.router)
 app.include_router(events.router)
 
 app.include_router(graph.router)
+
+from app.routers import correction_history
+
+app.include_router(correction_history.router)
