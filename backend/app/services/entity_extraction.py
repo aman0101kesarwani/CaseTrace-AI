@@ -4,6 +4,9 @@ from sqlalchemy.orm import Session
 
 from app.models.document import DocumentPage
 from app.models.entity import Entity
+from app.models.entity_correction import EntityCorrection
+from app.models.case import Case
+from app.models.document import Document
 
 
 # Common legal titles / organization words that should
@@ -182,44 +185,153 @@ def extract_and_save_page_entities(
     case_id: int,
 ) -> list[Entity]:
 
-    extracted_entities = extract_entities_from_text(
-        page.extracted_text
-    )
+    try:
+        db.query(Case).filter(
+            Case.id == case_id
+        ).with_for_update().one()
 
-    saved_entities: list[Entity] = []
+        document = db.get(Document, page.document_id)
 
-    for item in extracted_entities:
+        if document is None or document.case_id != case_id:
+            raise ValueError("Entity extraction case mismatch")
 
-        existing = (
+        extracted_entities = extract_entities_from_text(
+            page.extracted_text
+        )
+
+        existing_entities = (
             db.query(Entity)
             .filter(
+                Entity.case_id == case_id,
                 Entity.page_id == page.id,
-                Entity.name == item["name"],
-                Entity.entity_type == item["entity_type"],
             )
-            .first()
+            .order_by(Entity.id)
+            .populate_existing()
+            .with_for_update()
+            .all()
         )
 
-        if existing:
-            saved_entities.append(existing)
-            continue
-
-        entity = Entity(
-            case_id=case_id,
-            document_id=page.document_id,
-            page_id=page.id,
-            page_number=page.page_number,
-            name=item["name"],
-            entity_type=item["entity_type"],
-            confidence=item["confidence"],
+        histories = (
+            db.query(EntityCorrection)
+            .join(
+                Entity,
+                Entity.id == EntityCorrection.entity_id,
+            )
+            .filter(
+                Entity.case_id == case_id,
+                Entity.page_id == page.id,
+                EntityCorrection.field_name.in_(
+                    ["name", "entity_type"]
+                ),
+            )
+            .order_by(
+                EntityCorrection.corrected_at,
+                EntityCorrection.id,
+            )
+            .all()
         )
 
-        db.add(entity)
-        saved_entities.append(entity)
+        history_by_entity = {}
 
-    db.commit()
+        for correction in histories:
+            history_by_entity.setdefault(
+                correction.entity_id,
+                [],
+            ).append(correction)
 
-    for entity in saved_entities:
-        db.refresh(entity)
+        def identity(name, entity_type):
+            return (
+                name.strip().lower(),
+                entity_type,
+            )
 
-    return saved_entities
+        current = {}
+        historical = {}
+
+        for entity in existing_entities:
+            current.setdefault(
+                identity(entity.name, entity.entity_type),
+                [],
+            ).append(entity)
+
+            original_name = entity.name
+            original_type = entity.entity_type
+
+            # Reconstruct the original identity using the
+            # earliest audit value for each editable field.
+            seen_fields = set()
+
+            for correction in history_by_entity.get(
+                entity.id, []
+            ):
+                field = correction.field_name
+
+                if field in seen_fields:
+                    continue
+
+                seen_fields.add(field)
+
+                if field == "name":
+                    original_name = correction.original_value
+
+                elif field == "entity_type":
+                    original_type = correction.original_value
+
+            if original_name and original_type:
+                historical.setdefault(
+                    identity(original_name, original_type),
+                    [],
+                ).append(entity)
+
+        saved_entities = []
+        saved_ids = set()
+
+        for item in extracted_entities:
+            key = identity(
+                item["name"],
+                item["entity_type"],
+            )
+
+            # Original extraction identity takes precedence.
+            # Ambiguous historical identities are not merged.
+            matches = historical.get(key) or current.get(key) or []
+
+            if len(matches) > 1:
+                raise RuntimeError(
+                    "Ambiguous page entity extraction identity"
+                )
+
+            if matches:
+                entity = matches[0]
+
+            else:
+                entity = Entity(
+                    case_id=case_id,
+                    document_id=page.document_id,
+                    page_id=page.id,
+                    page_number=page.page_number,
+                    name=item["name"],
+                    entity_type=item["entity_type"],
+                    confidence=item["confidence"],
+                )
+
+                db.add(entity)
+                db.flush()
+
+                current.setdefault(key, []).append(entity)
+                historical.setdefault(key, []).append(entity)
+
+            if entity.id not in saved_ids:
+                saved_ids.add(entity.id)
+                saved_entities.append(entity)
+
+        db.commit()
+
+        for entity in saved_entities:
+            db.refresh(entity)
+
+        return saved_entities
+
+    except Exception:
+        db.rollback()
+        raise

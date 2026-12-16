@@ -16,6 +16,10 @@ from app.services.relationship_graph_worker import (
     run_relationship_graph_worker,
 )
 
+from app.services.entity_graph_worker import (
+    run_entity_graph_worker,
+)
+
 from app.services.claim_graph_worker import (
     run_claim_graph_worker,
 )
@@ -64,6 +68,10 @@ async def lifespan(app: FastAPI):
         run_claim_graph_worker(stop_event)
     )
 
+    entity_worker_task = asyncio.create_task(
+        run_entity_graph_worker(stop_event)
+    )
+
     try:
         yield
 
@@ -74,6 +82,7 @@ async def lifespan(app: FastAPI):
             document_worker_task,
             relationship_worker_task,
             claim_worker_task,
+            entity_worker_task,
         )
 
 

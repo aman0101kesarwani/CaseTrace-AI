@@ -22,3 +22,5 @@ from app.models.relationship_graph_sync import RelationshipGraphSync
 
 from app.models.claim_correction import ClaimCorrection
 from app.models.claim_graph_sync import ClaimGraphSync
+
+from app.models.entity_graph_sync import EntityGraphSync

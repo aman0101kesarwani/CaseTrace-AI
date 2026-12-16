@@ -11,125 +11,29 @@ def sync_entities_to_neo4j(
     db: Session,
     case_id: int,
 ) -> int:
-    """
-    Synchronize PostgreSQL entities for a case into Neo4j.
+    """Synchronize stable entity identities from PostgreSQL."""
 
-    PostgreSQL remains the source of truth for extracted entities.
-    Neo4j stores the graph representation used for relationships
-    and graph visualization.
-    """
+    from app.services.entity_graph_sync import sync_entity_node
 
     entities = (
         db.query(Entity)
         .filter(Entity.case_id == case_id)
         .order_by(Entity.id)
+        .populate_existing()
+        .with_for_update()
         .all()
     )
 
     if not entities:
         return 0
 
-    driver = get_neo4j_driver()
-
-    with driver.session() as session:
+    with get_neo4j_driver().session() as session:
         for entity in entities:
-            entity_type = entity.entity_type.upper()
-
-            if entity_type == "PERSON":
-                session.run(
-                    """
-                    MERGE (e:Entity:Person {postgres_id: $entity_id})
-                    SET e.case_id = $case_id,
-                        e.name = $name,
-                        e.entity_type = $entity_type,
-                        e.description = $description,
-                        e.confidence = $confidence,
-                        e.document_id = $document_id,
-                        e.page_id = $page_id,
-                        e.page_number = $page_number
-                    """,
-                    entity_id=entity.id,
-                    case_id=entity.case_id,
-                    name=entity.name,
-                    entity_type=entity.entity_type,
-                    description=entity.description,
-                    confidence=entity.confidence,
-                    document_id=entity.document_id,
-                    page_id=entity.page_id,
-                    page_number=entity.page_number,
-                )
-
-            elif entity_type == "ORGANIZATION":
-                session.run(
-                    """
-                    MERGE (e:Entity:Organization {postgres_id: $entity_id})
-                    SET e.case_id = $case_id,
-                        e.name = $name,
-                        e.entity_type = $entity_type,
-                        e.description = $description,
-                        e.confidence = $confidence,
-                        e.document_id = $document_id,
-                        e.page_id = $page_id,
-                        e.page_number = $page_number
-                    """,
-                    entity_id=entity.id,
-                    case_id=entity.case_id,
-                    name=entity.name,
-                    entity_type=entity.entity_type,
-                    description=entity.description,
-                    confidence=entity.confidence,
-                    document_id=entity.document_id,
-                    page_id=entity.page_id,
-                    page_number=entity.page_number,
-                )
-
-            elif entity_type == "LOCATION":
-                session.run(
-                    """
-                    MERGE (e:Entity:Location {postgres_id: $entity_id})
-                    SET e.case_id = $case_id,
-                        e.name = $name,
-                        e.entity_type = $entity_type,
-                        e.description = $description,
-                        e.confidence = $confidence,
-                        e.document_id = $document_id,
-                        e.page_id = $page_id,
-                        e.page_number = $page_number
-                    """,
-                    entity_id=entity.id,
-                    case_id=entity.case_id,
-                    name=entity.name,
-                    entity_type=entity.entity_type,
-                    description=entity.description,
-                    confidence=entity.confidence,
-                    document_id=entity.document_id,
-                    page_id=entity.page_id,
-                    page_number=entity.page_number,
-                )
-
-            else:
-                session.run(
-                    """
-                    MERGE (e:Entity {postgres_id: $entity_id})
-                    SET e.case_id = $case_id,
-                        e.name = $name,
-                        e.entity_type = $entity_type,
-                        e.description = $description,
-                        e.confidence = $confidence,
-                        e.document_id = $document_id,
-                        e.page_id = $page_id,
-                        e.page_number = $page_number
-                    """,
-                    entity_id=entity.id,
-                    case_id=entity.case_id,
-                    name=entity.name,
-                    entity_type=entity.entity_type,
-                    description=entity.description,
-                    confidence=entity.confidence,
-                    document_id=entity.document_id,
-                    page_id=entity.page_id,
-                    page_number=entity.page_number,
-                )
+            session.execute_write(
+                sync_entity_node,
+                entity,
+                True,
+            )
 
     return len(entities)
 
@@ -635,6 +539,3 @@ def sync_case_relationships_to_neo4j(
             count += 1
 
     return count
-
-
-

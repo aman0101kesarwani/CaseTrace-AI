@@ -650,6 +650,29 @@ export const api = {
       }
     ),
 
+  correctEntityBatch: (
+    entityId: number,
+    corrections: {
+      field_name: "name" | "entity_type" | "description";
+      corrected_value: string | null;
+    }[]
+  ) =>
+    request<{
+      entity_id: number;
+      corrections: ApiEntityCorrection[];
+    }>(
+      `/entities/${entityId}/corrections`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ corrections }),
+      }
+    ),
+
+  getEntityCorrections: (entityId: number) =>
+    request<ApiEntityCorrection[]>(
+      `/entities/${entityId}/corrections`
+    ),
+
   correctEvent: (
     eventId: number,
     data: EventCorrectionCreate

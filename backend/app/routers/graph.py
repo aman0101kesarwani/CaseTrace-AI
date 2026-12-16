@@ -1,3 +1,5 @@
+from collections import Counter
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -9,6 +11,9 @@ from app.models.claim import Claim
 from app.models.claim_graph_sync import ClaimGraphSync
 from app.models.evidence import Evidence
 from app.models.document_chunk import DocumentChunk
+from app.models.entity import Entity
+from app.models.entity_graph_sync import EntityGraphSync
+from app.services.entity_graph_sync import ENTITY_LABELS
 
 router = APIRouter(
     prefix="/api/graph",
@@ -133,6 +138,41 @@ def get_case_graph(
         if row.evidence_id is not None:
             current_evidence[row.evidence_id] = row
 
+    # PostgreSQL is authoritative for current entity properties.
+    # Neo4j remains authoritative for physical graph topology.
+    entity_rows = (
+        db.query(
+            Entity.id,
+            Entity.case_id,
+            Entity.document_id,
+            Entity.page_id,
+            Entity.page_number,
+            Entity.name,
+            Entity.entity_type,
+            Entity.description,
+            Entity.confidence,
+            EntityGraphSync.entity_id.label("pending_id"),
+        )
+        .outerjoin(
+            EntityGraphSync,
+            EntityGraphSync.entity_id == Entity.id,
+        )
+        .filter(Entity.case_id == case_id)
+        .all()
+    )
+
+    current_entities = {
+        row.id: row for row in entity_rows
+    }
+
+    entity_identity_counts = Counter(
+        node["postgres_id"]
+        for node in record["nodes"]
+        if "Entity" in node["labels"]
+    )
+
+    entity_subtypes = set(ENTITY_LABELS.values())
+
     safe_nodes = []
     claim_nodes = {}
     page_nodes = {}
@@ -141,7 +181,71 @@ def get_case_graph(
 
         labels = node["labels"]
 
-        if "Claim" in labels:
+        if "Entity" in labels:
+
+            entity_id = node["postgres_id"]
+
+            if (
+                type(entity_id) is not int
+                or entity_identity_counts[entity_id] != 1
+            ):
+                continue
+
+            entity = current_entities.get(entity_id)
+
+            if entity is None:
+                continue
+
+            properties = dict(node["properties"])
+
+            authoritative = {
+                "postgres_id": entity.id,
+                "case_id": entity.case_id,
+                "document_id": entity.document_id,
+                "page_id": entity.page_id,
+                "page_number": entity.page_number,
+                "name": entity.name,
+                "entity_type": entity.entity_type,
+                "description": entity.description,
+                "confidence": entity.confidence,
+            }
+
+            subtype = ENTITY_LABELS.get(entity.entity_type)
+
+            expected_subtypes = (
+                {subtype} if subtype is not None else set()
+            )
+
+            pending = (
+                entity.pending_id is not None
+                or any(
+                    properties.get(key) != value
+                    for key, value in authoritative.items()
+                )
+                or set(labels).intersection(entity_subtypes)
+                != expected_subtypes
+            )
+
+            # Preserve custom labels while removing stale subtypes.
+            labels = [
+                label
+                for label in labels
+                if label not in entity_subtypes
+            ]
+
+            if subtype is not None:
+                labels.append(subtype)
+
+            properties.update(authoritative)
+            properties["graph_sync_pending"] = pending
+
+            node = {
+                **node,
+                "labels": labels,
+                "properties": properties,
+            }
+
+        elif "Claim" in labels:
 
             row = current_claims.get(
                 node["postgres_id"]
